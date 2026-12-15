@@ -1,7 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
+  Aperture,
   ArrowLeft,
+  ChevronLeft,
+  ChevronRight,
+  Ellipsis,
+  GalleryHorizontal,
+  History,
+  Layers,
+  SlidersHorizontal,
+  Sun,
+  Thermometer,
+  Triangle,
+  Wand2,
   Crop,
   FlipHorizontal2,
   Loader2,
@@ -11,6 +23,7 @@ import {
   SplitSquareHorizontal,
   Undo2,
   Bandage,
+  ChevronDown,
   ZoomIn,
   Trash2,
 } from "lucide-react";
@@ -25,7 +38,8 @@ import { BulkSection, PresetList, presetGroups } from "../components/QuickPanel"
 import { Thumb } from "../components/Thumb";
 import { Button, cn, IconButton, Section, Slider, toast } from "../components/ui";
 import { Histogram, type Hist } from "../components/develop/Histogram";
-import { BasicPanel, CurvePanel, DetailPanel, EffectsPanel, HslPanel } from "../components/develop/Panels";
+import { BasicPanel, ColorBody, CurvePanel, DetailPanel, EffectsBody, EffectsPanel, HslPanel, LightBody } from "../components/develop/Panels";
+import { useLayout } from "../lib/layout";
 import { CropOverlay, cropForAspect, fitCrop } from "../components/develop/CropOverlay";
 import { HealOverlay } from "../components/develop/HealOverlay";
 
@@ -49,7 +63,12 @@ const ASPECTS: [string, number][] = [
   ["16 : 9", 16 / 9],
 ];
 
+type Panel = "edit" | "presets" | "crop" | "heal" | "history" | "more" | "light" | "color" | "effects" | "detail";
+
 export function Develop() {
+  const layout = useLayout();
+  const [panel, setPanel] = useState<Panel | null>(() => (layout === "tablet" ? "edit" : null));
+  const [film, setFilm] = useState(() => localStorage.getItem("immerse.touchFilm") !== "0");
   const id = useApp((s) => s.current);
   const assets = useApp((s) => s.assets);
   const asset = useMemo(() => assets.find((a) => a.id === id) ?? null, [assets, id]);
@@ -75,6 +94,12 @@ export function Develop() {
   const [brush, setBrush] = useState({ r: 0.012, mode: "heal" as Spot["mode"], feather: 0.5 });
   const [selSpot, setSelSpot] = useState(-1);
   const [spotsKey, setSpotsKey] = useState("");
+  const holdRef = useRef<{ x: number; y: number; held: boolean; timer: number } | null>(null);
+
+  // Crop/heal finished via their own "Fertig" button: back to the edit panel.
+  useEffect(() => {
+    if (tool === "none") setPanel((p) => (p === "crop" || p === "heal" ? (layout === "tablet" ? "edit" : null) : p));
+  }, [tool, layout]);
 
   const { data: info } = useQuery({ queryKey: ["info", id], queryFn: () => api<AssetInfo>(`/api/assets/${id}/info`), enabled: !!id });
 
@@ -127,7 +152,11 @@ export function Develop() {
       t.width = Math.round(cv.width * s);
       t.height = Math.round(cv.height * s);
       t.getContext("2d")!.drawImage(cv, 0, 0, t.width, t.height);
-      t.toBlob((b) => b && void fetch(`/api/recipes/${assetId}/thumb`, { method: "PUT", body: b, headers: { "content-type": "image/jpeg" } }), "image/jpeg", 0.85);
+      t.toBlob(
+        (b) => b && void fetch(`/api/recipes/${assetId}/thumb`, { method: "PUT", body: b, headers: { "content-type": "image/jpeg" } }),
+        "image/jpeg",
+        0.85,
+      );
     }, 1200);
   }, []);
 
@@ -219,7 +248,7 @@ export function Develop() {
   const dpr = window.devicePixelRatio || 1;
   const frame = tool === "crop";
   const out = src && renRef.current?.source ? renRef.current.outputSize(r, frame) : null;
-  const pad = 32;
+  const pad = layout === "phone" ? 6 : layout === "tablet" ? 16 : 32;
   const fitScale = out ? Math.min((view.w - pad * 2) / out.w, (view.h - pad * 2) / out.h) : 1;
   const scale = zoom === "1:1" && tool === "none" ? 1 / dpr : Math.min(fitScale, 4 / dpr);
   const css = out ? { w: Math.max(1, Math.round(out.w * scale)), h: Math.max(1, Math.round(out.h * scale)) } : null;
@@ -375,6 +404,506 @@ export function Develop() {
   const W = src?.w ?? 1;
   const H = src?.h ?? 1;
 
+  const cropBar = (
+    <div className="flex flex-wrap items-center gap-2 border-b border-line bg-surface/50 px-3 py-2 text-[12px]">
+      <select
+        className="h-7 rounded-lg border border-line bg-surface-2 px-2 text-[12px]"
+        value={r.geo.aspect === undefined || r.geo.aspect === 0 ? (r.geo.crop ? 0 : -1) : r.geo.aspect}
+        onChange={(e) => {
+          const v = Number(e.target.value);
+          const orig = v === -1 ? (r.geo.rot % 2 ? H / W : W / H) : v;
+          setGeo(v === 0 ? { ...r.geo, aspect: 0 } : cropForAspect(r.geo, W, H, orig), "Seitenverhältnis");
+        }}
+      >
+        {ASPECTS.map(([l, v]) => (
+          <option key={l} value={v}>
+            {l}
+          </option>
+        ))}
+      </select>
+      <IconButton title="Links drehen" onClick={() => setGeo({ ...r.geo, rot: (r.geo.rot + 3) % 4, crop: null, aspect: 0 }, "Gedreht")}>
+        <RotateCcw className="size-4" />
+      </IconButton>
+      <IconButton title="Rechts drehen" onClick={() => setGeo({ ...r.geo, rot: (r.geo.rot + 1) % 4, crop: null, aspect: 0 }, "Gedreht")}>
+        <RotateCw className="size-4" />
+      </IconButton>
+      <IconButton
+        title="Spiegeln"
+        onClick={() =>
+          setGeo(
+            { ...r.geo, flip: !r.geo.flip, angle: -r.geo.angle, crop: r.geo.crop ? { ...r.geo.crop, x: 1 - r.geo.crop.x - r.geo.crop.w } : null },
+            "Gespiegelt",
+          )
+        }
+      >
+        <FlipHorizontal2 className="size-4" />
+      </IconButton>
+      <div className="w-56">
+        <Slider
+          label="Ausrichten"
+          value={r.geo.angle}
+          min={-45}
+          max={45}
+          step={0.1}
+          format={(v) => `${v.toFixed(1)}°`}
+          onChange={(v) => setGeo(fitCrop({ ...r.geo, angle: v }, W, H))}
+          onCommit={(v) => setGeo(fitCrop({ ...r.geo, angle: v }, W, H), `Ausrichten ${v.toFixed(1)}°`)}
+        />
+      </div>
+      <div className="flex-1" />
+      <Button size="sm" variant="ghost" onClick={() => setGeo({ ...DEF.geo }, "Freistellen zurückgesetzt")}>
+        Zurücksetzen
+      </Button>
+      <Button size="sm" variant="primary" onClick={() => setTool("none")}>
+        Fertig
+      </Button>
+    </div>
+  );
+
+  const healBar = (
+    <div className="flex flex-wrap items-center gap-3 border-b border-line bg-surface/50 px-3 py-2 text-[12px]">
+      <div className="flex gap-1 rounded-lg bg-surface-2 p-0.5">
+        {(["heal", "clone"] as const).map((m) => (
+          <button
+            key={m}
+            onClick={() => setBrush({ ...brush, mode: m })}
+            className={cn("rounded-md px-2.5 py-1 font-semibold", brush.mode === m ? "bg-surface-3 text-fg" : "text-subtle")}
+          >
+            {m === "heal" ? "Reparieren" : "Kopieren"}
+          </button>
+        ))}
+      </div>
+      <div className="w-44">
+        <Slider
+          label="Größe"
+          value={Math.round(brush.r * 1000)}
+          min={2}
+          max={120}
+          onChange={(v) => setBrush({ ...brush, r: v / 1000 })}
+          format={(v) => String(v)}
+          def={12}
+        />
+      </div>
+      <div className="w-36">
+        <Slider
+          label="Weiche Kante"
+          value={Math.round(brush.feather * 100)}
+          min={0}
+          max={100}
+          onChange={(v) => setBrush({ ...brush, feather: v / 100 })}
+          def={50}
+        />
+      </div>
+      {selSpot >= 0 && (
+        <Button
+          size="sm"
+          variant="ghost"
+          icon={<Trash2 className="size-3.5" />}
+          onClick={() => {
+            commit("Punkt entfernt", { ...r, spots: r.spots.filter((_, i) => i !== selSpot) });
+            setSelSpot(-1);
+          }}
+        >
+          Punkt löschen
+        </Button>
+      )}
+      <span className="text-subtle">{r.spots.length} Punkte · Klicken setzt einen Punkt, Quelle wird automatisch gewählt</span>
+      <div className="flex-1" />
+      <Button size="sm" variant="primary" onClick={() => setTool("none")}>
+        Fertig
+      </Button>
+    </div>
+  );
+
+  const viewArea = (
+    <div ref={viewRef} className={cn("relative min-h-0 flex-1", zoom === "1:1" && tool === "none" ? "scroll-thin overflow-auto" : "overflow-hidden")}>
+      <div className="flex min-h-full min-w-full items-center justify-center" style={{ padding: pad }}>
+        <div className="relative shrink-0" style={css ? { width: css.w, height: css.h } : { display: "none" }}>
+          <canvas ref={canvasRef} className="block h-full w-full shadow-[0_20px_60px_-20px_rgba(0,0,0,0.9)]" />
+          {tool === "crop" && src && <CropOverlay geo={r.geo} W={W} H={H} onChange={(g) => setGeo(g)} onCommit={(g) => setGeo(g, "Freistellen")} />}
+          {tool === "heal" && src && renRef.current && out && (
+            <HealOverlay
+              spots={r.spots}
+              selected={selSpot}
+              matrix={renRef.current.matrix(r)}
+              srcW={W}
+              srcH={H}
+              outW={out.w}
+              brush={brush.r}
+              onSelect={setSelSpot}
+              onAdd={(x, y) => {
+                // sample the source from the pixels with the existing spots applied
+                const data = new Float32Array(src.data);
+                if (r.spots.length) applySpots(data, W, H, r.spots);
+                const s = autoSource(data, W, H, x, y, brush.r);
+                const spot: Spot = { x, y, r: brush.r, sx: s.sx, sy: s.sy, mode: brush.mode, feather: brush.feather, opacity: 1 };
+                commit(brush.mode === "heal" ? "Reparieren" : "Kopieren", { ...r, spots: [...r.spots, spot] });
+                setSelSpot(r.spots.length);
+              }}
+              onMove={(i, x, y, which) => {
+                const spots = r.spots.map((s, k) => {
+                  if (k !== i) return s;
+                  if (which === "src") return { ...s, sx: x, sy: y };
+                  return { ...s, sx: s.sx + (x - s.x), sy: s.sy + (y - s.y), x, y };
+                });
+                setR({ ...r, spots });
+              }}
+              onMoveCommit={() => commit("Punkt verschoben")}
+            />
+          )}
+        </div>
+      </div>
+      {!src && (
+        <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 p-10">
+          <img src={`/api/assets/${id}/thumb?size=preview`} alt="" className="max-h-[75%] max-w-[85%] object-contain opacity-60 blur-[1px]" />
+          {loading && (
+            <div className="glass flex items-center gap-2 rounded-full border border-line px-4 py-1.5 text-[12px] text-muted">
+              <Loader2 className="size-3.5 animate-spin" />
+              {loading.text}
+              {loading.p > 0 && ` ${Math.round(loading.p * 100)} %`}
+            </div>
+          )}
+          {loadError && <div className="rounded-xl bg-danger-soft px-4 py-2 text-[12px] text-danger">{loadError}</div>}
+        </div>
+      )}
+      {engineError && <div className="absolute top-4 left-1/2 -translate-x-1/2 rounded-xl bg-danger-soft px-4 py-2 text-[12px] text-danger">{engineError}</div>}
+    </div>
+  );
+
+  const editPanel = (
+    <>
+      <div className="border-b border-line p-3">
+        <Histogram
+          hist={hist}
+          info={
+            info && (
+              <>
+                {info.iso && <span>ISO {info.iso}</span>}
+                {info.focalLength && <span>{Math.round(info.focalLength)} mm</span>}
+                {info.fNumber && <span>f/{info.fNumber}</span>}
+                {info.exposureTime && <span>{info.exposureTime} s</span>}
+              </>
+            )
+          }
+        />
+      </div>
+      <BasicPanel {...api_} onAuto={auto} />
+      <CurvePanel {...api_} />
+      <HslPanel {...api_} />
+      <DetailPanel {...api_} />
+      <EffectsPanel {...api_} />
+      <div className="flex gap-2 p-3">
+        <Button size="sm" className="flex-1" disabled={idx <= 0} onClick={() => void previous()} title="Einstellungen des vorherigen Fotos übernehmen">
+          Vorherige
+        </Button>
+        <Button
+          size="sm"
+          className="flex-1"
+          onClick={() => {
+            const next = full(null);
+            commit("Zurückgesetzt", next);
+          }}
+        >
+          Zurücksetzen
+        </Button>
+      </div>
+      <p className="px-3 pb-4 text-[11px] text-subtle">
+        Alles bleibt veränderbar, bis du finalisierst. Gruppen: {GROUPS.length} · Doppelklick auf einen Regler setzt ihn zurück.
+      </p>
+    </>
+  );
+
+  // ---- touch layouts (iPad / iPhone), modelled on Lightroom for mobile ----------------------
+  function touchLayout() {
+    const phone = layout === "phone";
+    const choose = (p: Panel) => {
+      const next = panel === p && !(phone && (p === "crop" || p === "heal")) ? (phone ? null : p === "edit" ? null : "edit") : p;
+      setPanel(next);
+      setTool(next === "crop" ? "crop" : next === "heal" ? "heal" : "none");
+    };
+    const histogram = (
+      <div className="px-4 pt-3 pb-2">
+        <Histogram
+          hist={hist}
+          info={
+            info && (
+              <>
+                {info.iso && <span>ISO {info.iso}</span>}
+                {info.focalLength && <span>{Math.round(info.focalLength)} mm</span>}
+                {info.fNumber && <span>f/{info.fNumber}</span>}
+                {info.exposureTime && <span>{info.exposureTime} s</span>}
+              </>
+            )
+          }
+        />
+      </div>
+    );
+    const resetRow = (
+      <div className="flex gap-2 px-4 py-3">
+        <Button size="sm" className="flex-1" disabled={idx <= 0} onClick={() => void previous()}>
+          Vorherige
+        </Button>
+        <Button size="sm" className="flex-1" onClick={() => commit("Zurückgesetzt", full(null))}>
+          Alles zurücksetzen
+        </Button>
+      </div>
+    );
+    const historyList = (
+      <div className="space-y-0.5 px-3 py-2">
+        {history
+          .map((h, i) => ({ h, i }))
+          .reverse()
+          .map(({ h, i }) => (
+            <button
+              key={i}
+              onClick={() => jump(i)}
+              className={cn(
+                "block w-full truncate rounded-lg px-3 py-2 text-left text-[15px]",
+                i === hIndex ? "bg-accent-soft text-fg" : i > hIndex ? "text-subtle/60" : "text-muted active:bg-surface-2",
+              )}
+            >
+              {h.label}
+            </button>
+          ))}
+      </div>
+    );
+    const presets = (
+      <PresetList
+        currentRecipe={() => compact(r)}
+        onApply={(p) => {
+          const groups = presetGroups(p);
+          const f = full(p.recipe);
+          const next = { ...r };
+          for (const g of groups) (next as Record<string, unknown>)[g] = f[g];
+          commit(`Preset: ${p.name}`, next);
+        }}
+      />
+    );
+    const more = (
+      <>
+        {histogram}
+        <BulkSection getCurrentRecipe={async () => compact(rRef.current)} />
+        {resetRow}
+      </>
+    );
+    const body = (p: Panel | null) => {
+      switch (p) {
+        case "light":
+          return <LightBody {...api_} />;
+        case "color":
+          return <ColorBody {...api_} />;
+        case "effects":
+          return <EffectsBody {...api_} />;
+        case "detail":
+          return <DetailPanel {...api_} bare />;
+        case "presets":
+          return presets;
+        case "history":
+          return historyList;
+        case "more":
+          return more;
+        case "crop":
+          return cropBar;
+        case "heal":
+          return healBar;
+        case "edit":
+          return (
+            <>
+              {histogram}
+              <div className="px-4 pb-2">
+                <Button className="w-full" icon={<Wand2 className="size-4" />} onClick={auto}>
+                  Automatisch
+                </Button>
+              </div>
+              <TouchGroup id="light" title="Licht" icon={<Sun className="size-5" />}>
+                <LightBody {...api_} />
+              </TouchGroup>
+              <TouchGroup id="color" title="Farbe" icon={<Thermometer className="size-5" />}>
+                <ColorBody {...api_} />
+              </TouchGroup>
+              <TouchGroup id="effects" title="Effekte" icon={<Aperture className="size-5" />}>
+                <EffectsBody {...api_} />
+              </TouchGroup>
+              <TouchGroup id="detail" title="Details" icon={<Triangle className="size-5" />}>
+                <DetailPanel {...api_} bare />
+              </TouchGroup>
+              {resetRow}
+            </>
+          );
+        default:
+          return null;
+      }
+    };
+
+    // Press and hold on the photo shows the original (like Lightroom); on the phone a swipe changes the photo.
+    const gesture = {
+      onPointerDown: (e: React.PointerEvent) => {
+        if (tool !== "none" || e.pointerType === "mouse") return;
+        holdRef.current = { x: e.clientX, y: e.clientY, held: false, timer: window.setTimeout(() => ((holdRef.current!.held = true), setBefore(true)), 350) };
+      },
+      onPointerMove: (e: React.PointerEvent) => {
+        const h = holdRef.current;
+        if (h && !h.held && Math.hypot(e.clientX - h.x, e.clientY - h.y) > 12) window.clearTimeout(h.timer);
+      },
+      onPointerUp: (e: React.PointerEvent) => {
+        const h = holdRef.current;
+        holdRef.current = null;
+        if (!h) return;
+        window.clearTimeout(h.timer);
+        if (h.held) return setBefore(false);
+        const dx = e.clientX - h.x;
+        if (zoom === "fit" && Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(e.clientY - h.y) * 1.5) go(dx < 0 ? 1 : -1);
+      },
+      onPointerCancel: () => {
+        const h = holdRef.current;
+        holdRef.current = null;
+        if (h) window.clearTimeout(h.timer);
+        if (h?.held) setBefore(false);
+      },
+    };
+
+    const topBar = (
+      <div className="flex h-14 shrink-0 items-center gap-1 border-b border-line bg-bg px-2">
+        <IconButton title="Zurück zur Bibliothek" onClick={() => setState({ module: "library" })}>
+          <ChevronLeft className="size-6" />
+        </IconButton>
+        <div className="min-w-0 flex-1 px-1">
+          <div className="truncate text-[15px] font-semibold">{asset!.name}</div>
+          <div className="text-[12px] text-subtle tabular-nums">
+            {idx + 1} von {vis.length}
+            {before ? " · Vorher" : ""}
+          </div>
+        </div>
+        {!phone && (
+          <>
+            <IconButton title="Vorheriges Foto" disabled={idx <= 0} onClick={() => go(-1)}>
+              <ChevronLeft className="size-5" />
+            </IconButton>
+            <IconButton title="Nächstes Foto" disabled={idx >= vis.length - 1} onClick={() => go(1)}>
+              <ChevronRight className="size-5" />
+            </IconButton>
+            <div className="mx-1 h-6 w-px bg-line" />
+          </>
+        )}
+        <IconButton title="Rückgängig" disabled={hIndex <= 0} onClick={() => jump(hIndex - 1)}>
+          <Undo2 className="size-5" />
+        </IconButton>
+        <IconButton title="Wiederholen" disabled={hIndex >= history.length - 1} onClick={() => jump(hIndex + 1)}>
+          <Redo2 className="size-5" />
+        </IconButton>
+        <IconButton title="Vorher/Nachher (oder Foto gedrückt halten)" active={before} onClick={() => setBefore(!before)}>
+          <SplitSquareHorizontal className="size-5" />
+        </IconButton>
+        {!phone && (
+          <>
+            <IconButton title="Zoom: Einpassen / 1:1" active={zoom === "1:1"} onClick={() => setZoom(zoom === "fit" ? "1:1" : "fit")}>
+              <ZoomIn className="size-5" />
+            </IconButton>
+            <IconButton
+              title="Filmstreifen"
+              active={film}
+              onClick={() => {
+                localStorage.setItem("immerse.touchFilm", film ? "0" : "1");
+                setFilm(!film);
+              }}
+            >
+              <GalleryHorizontal className="size-5" />
+            </IconButton>
+          </>
+        )}
+      </div>
+    );
+
+    if (phone) {
+      const tabs: [Panel | "auto", string, React.ReactNode][] = [
+        ["presets", "Presets", <Layers key="p" className="size-5" />],
+        ["auto", "Auto", <Wand2 key="a" className="size-5" />],
+        ["light", "Licht", <Sun key="l" className="size-5" />],
+        ["color", "Farbe", <Thermometer key="c" className="size-5" />],
+        ["effects", "Effekte", <Aperture key="e" className="size-5" />],
+        ["detail", "Details", <Triangle key="d" className="size-5" />],
+        ["crop", "Freistellen", <Crop key="cr" className="size-5" />],
+        ["heal", "Reparieren", <Bandage key="h" className="size-5" />],
+        ["history", "Verlauf", <History key="hi" className="size-5" />],
+        ["more", "Mehr", <Ellipsis key="m" className="size-5" />],
+      ];
+      return (
+        <div className="flex h-full flex-col bg-canvas">
+          {topBar}
+          <div className="relative flex min-h-0 flex-1 flex-col" {...gesture}>
+            {viewArea}
+          </div>
+          {panel && <div className="scroll-thin max-h-[44vh] shrink-0 overflow-y-auto border-t border-line bg-surface pt-1">{body(panel)}</div>}
+          <nav className="no-scrollbar flex h-[68px] shrink-0 items-stretch gap-0.5 overflow-x-auto border-t border-line bg-bg px-1">
+            {tabs.map(([id, label, icon]) => (
+              <button
+                key={id}
+                onClick={() => (id === "auto" ? auto() : choose(id))}
+                className={cn(
+                  "flex min-w-[64px] flex-col items-center justify-center gap-1 rounded-lg px-1 text-[11px] font-medium",
+                  panel === id ? "text-fg" : "text-subtle",
+                )}
+              >
+                {icon}
+                {label}
+                <span className={cn("h-0.5 w-5 rounded-full", panel === id ? "bg-fg" : "bg-transparent")} />
+              </button>
+            ))}
+          </nav>
+        </div>
+      );
+    }
+
+    // Tablet: photo left, panel + tool rail on the right, filmstrip below (Lightroom for iPad).
+    const rail: [Panel, string, React.ReactNode][] = [
+      ["edit", "Bearbeiten", <SlidersHorizontal key="e" className="size-[22px]" />],
+      ["presets", "Presets", <Layers key="p" className="size-[22px]" />],
+      ["crop", "Freistellen", <Crop key="c" className="size-[22px]" />],
+      ["heal", "Reparieren", <Bandage key="h" className="size-[22px]" />],
+      ["history", "Verlauf", <History key="hi" className="size-[22px]" />],
+      ["more", "Mehr", <Ellipsis key="m" className="size-[22px]" />],
+    ];
+    return (
+      <div className="flex h-full flex-col">
+        {topBar}
+        <div className="flex min-h-0 flex-1">
+          <div className="flex min-w-0 flex-1 flex-col bg-canvas">
+            <div className="relative flex min-h-0 flex-1 flex-col" {...gesture}>
+              {viewArea}
+            </div>
+            {film && <Filmstrip />}
+          </div>
+          {panel && (
+            <aside className="scroll-thin w-[23rem] shrink-0 overflow-y-auto border-l border-line bg-surface">
+              <div className="sticky top-0 z-10 flex h-12 items-center border-b border-line bg-surface px-4 text-[16px] font-semibold">
+                {rail.find((x) => x[0] === panel)?.[1]}
+              </div>
+              {body(panel)}
+            </aside>
+          )}
+          <nav className="flex w-[68px] shrink-0 flex-col items-center gap-1 border-l border-line bg-bg py-2">
+            {rail.map(([id, label, icon]) => (
+              <button
+                key={id}
+                title={label}
+                onClick={() => choose(id)}
+                className={cn(
+                  "flex w-[60px] flex-col items-center gap-1 rounded-xl py-2 text-[10.5px] font-medium transition",
+                  panel === id ? "bg-accent-soft text-fg" : "text-subtle active:bg-surface-2",
+                )}
+              >
+                {icon}
+                {label}
+              </button>
+            ))}
+          </nav>
+        </div>
+      </div>
+    );
+  }
+
+  if (layout !== "desktop") return touchLayout();
+
   return (
     <div className="flex h-full flex-col">
       <div className="flex min-h-0 flex-1">
@@ -389,7 +918,13 @@ export function Develop() {
             </div>
             {info && (
               <div className="text-[11px] text-subtle">
-                {[info.camera, info.focalLength && `${Math.round(info.focalLength)} mm`, info.fNumber && `f/${info.fNumber}`, info.exposureTime && `${info.exposureTime} s`, info.iso && `ISO ${info.iso}`]
+                {[
+                  info.camera,
+                  info.focalLength && `${Math.round(info.focalLength)} mm`,
+                  info.fNumber && `f/${info.fNumber}`,
+                  info.exposureTime && `${info.exposureTime} s`,
+                  info.iso && `ISO ${info.iso}`,
+                ]
                   .filter(Boolean)
                   .join(" · ")}
               </div>
@@ -463,194 +998,15 @@ export function Develop() {
             </span>
           </div>
 
-          {tool === "crop" && (
-            <div className="flex flex-wrap items-center gap-2 border-b border-line bg-surface/50 px-3 py-2 text-[12px]">
-              <select
-                className="h-7 rounded-lg border border-line bg-surface-2 px-2 text-[12px]"
-                value={r.geo.aspect === undefined || r.geo.aspect === 0 ? (r.geo.crop ? 0 : -1) : r.geo.aspect}
-                onChange={(e) => {
-                  const v = Number(e.target.value);
-                  const orig = v === -1 ? (r.geo.rot % 2 ? H / W : W / H) : v;
-                  setGeo(v === 0 ? { ...r.geo, aspect: 0 } : cropForAspect(r.geo, W, H, orig), "Seitenverhältnis");
-                }}
-              >
-                {ASPECTS.map(([l, v]) => (
-                  <option key={l} value={v}>
-                    {l}
-                  </option>
-                ))}
-              </select>
-              <IconButton title="Links drehen" onClick={() => setGeo({ ...r.geo, rot: (r.geo.rot + 3) % 4, crop: null, aspect: 0 }, "Gedreht")}>
-                <RotateCcw className="size-4" />
-              </IconButton>
-              <IconButton title="Rechts drehen" onClick={() => setGeo({ ...r.geo, rot: (r.geo.rot + 1) % 4, crop: null, aspect: 0 }, "Gedreht")}>
-                <RotateCw className="size-4" />
-              </IconButton>
-              <IconButton
-                title="Spiegeln"
-                onClick={() => setGeo({ ...r.geo, flip: !r.geo.flip, angle: -r.geo.angle, crop: r.geo.crop ? { ...r.geo.crop, x: 1 - r.geo.crop.x - r.geo.crop.w } : null }, "Gespiegelt")}
-              >
-                <FlipHorizontal2 className="size-4" />
-              </IconButton>
-              <div className="w-56">
-                <Slider
-                  label="Ausrichten"
-                  value={r.geo.angle}
-                  min={-45}
-                  max={45}
-                  step={0.1}
-                  format={(v) => `${v.toFixed(1)}°`}
-                  onChange={(v) => setGeo(fitCrop({ ...r.geo, angle: v }, W, H))}
-                  onCommit={(v) => setGeo(fitCrop({ ...r.geo, angle: v }, W, H), `Ausrichten ${v.toFixed(1)}°`)}
-                />
-              </div>
-              <div className="flex-1" />
-              <Button size="sm" variant="ghost" onClick={() => setGeo({ ...DEF.geo }, "Freistellen zurückgesetzt")}>
-                Zurücksetzen
-              </Button>
-              <Button size="sm" variant="primary" onClick={() => setTool("none")}>
-                Fertig
-              </Button>
-            </div>
-          )}
+          {tool === "crop" && cropBar}
 
-          {tool === "heal" && (
-            <div className="flex flex-wrap items-center gap-3 border-b border-line bg-surface/50 px-3 py-2 text-[12px]">
-              <div className="flex gap-1 rounded-lg bg-surface-2 p-0.5">
-                {(["heal", "clone"] as const).map((m) => (
-                  <button
-                    key={m}
-                    onClick={() => setBrush({ ...brush, mode: m })}
-                    className={cn("rounded-md px-2.5 py-1 font-semibold", brush.mode === m ? "bg-surface-3 text-fg" : "text-subtle")}
-                  >
-                    {m === "heal" ? "Reparieren" : "Kopieren"}
-                  </button>
-                ))}
-              </div>
-              <div className="w-44">
-                <Slider label="Größe" value={Math.round(brush.r * 1000)} min={2} max={120} onChange={(v) => setBrush({ ...brush, r: v / 1000 })} format={(v) => String(v)} def={12} />
-              </div>
-              <div className="w-36">
-                <Slider label="Weiche Kante" value={Math.round(brush.feather * 100)} min={0} max={100} onChange={(v) => setBrush({ ...brush, feather: v / 100 })} def={50} />
-              </div>
-              {selSpot >= 0 && (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  icon={<Trash2 className="size-3.5" />}
-                  onClick={() => {
-                    commit("Punkt entfernt", { ...r, spots: r.spots.filter((_, i) => i !== selSpot) });
-                    setSelSpot(-1);
-                  }}
-                >
-                  Punkt löschen
-                </Button>
-              )}
-              <span className="text-subtle">{r.spots.length} Punkte · Klicken setzt einen Punkt, Quelle wird automatisch gewählt</span>
-              <div className="flex-1" />
-              <Button size="sm" variant="primary" onClick={() => setTool("none")}>
-                Fertig
-              </Button>
-            </div>
-          )}
+          {tool === "heal" && healBar}
 
-          <div ref={viewRef} className={cn("relative min-h-0 flex-1", zoom === "1:1" && tool === "none" ? "scroll-thin overflow-auto" : "overflow-hidden")}>
-            <div className="flex min-h-full min-w-full items-center justify-center" style={{ padding: pad }}>
-              <div className="relative shrink-0" style={css ? { width: css.w, height: css.h } : { display: "none" }}>
-                <canvas ref={canvasRef} className="block h-full w-full shadow-[0_20px_60px_-20px_rgba(0,0,0,0.9)]" />
-                {tool === "crop" && src && (
-                  <CropOverlay geo={r.geo} W={W} H={H} onChange={(g) => setGeo(g)} onCommit={(g) => setGeo(g, "Freistellen")} />
-                )}
-                {tool === "heal" && src && renRef.current && out && (
-                  <HealOverlay
-                    spots={r.spots}
-                    selected={selSpot}
-                    matrix={renRef.current.matrix(r)}
-                    srcW={W}
-                    srcH={H}
-                    outW={out.w}
-                    brush={brush.r}
-                    onSelect={setSelSpot}
-                    onAdd={(x, y) => {
-                      // sample the source from the pixels with the existing spots applied
-                      const data = new Float32Array(src.data);
-                      if (r.spots.length) applySpots(data, W, H, r.spots);
-                      const s = autoSource(data, W, H, x, y, brush.r);
-                      const spot: Spot = { x, y, r: brush.r, sx: s.sx, sy: s.sy, mode: brush.mode, feather: brush.feather, opacity: 1 };
-                      commit(brush.mode === "heal" ? "Reparieren" : "Kopieren", { ...r, spots: [...r.spots, spot] });
-                      setSelSpot(r.spots.length);
-                    }}
-                    onMove={(i, x, y, which) => {
-                      const spots = r.spots.map((s, k) => {
-                        if (k !== i) return s;
-                        if (which === "src") return { ...s, sx: x, sy: y };
-                        return { ...s, sx: s.sx + (x - s.x), sy: s.sy + (y - s.y), x, y };
-                      });
-                      setR({ ...r, spots });
-                    }}
-                    onMoveCommit={() => commit("Punkt verschoben")}
-                  />
-                )}
-              </div>
-            </div>
-            {!src && (
-              <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 p-10">
-                <img src={`/api/assets/${id}/thumb?size=preview`} alt="" className="max-h-[75%] max-w-[85%] object-contain opacity-60 blur-[1px]" />
-                {loading && (
-                  <div className="glass flex items-center gap-2 rounded-full border border-line px-4 py-1.5 text-[12px] text-muted">
-                    <Loader2 className="size-3.5 animate-spin" />
-                    {loading.text}
-                    {loading.p > 0 && ` ${Math.round(loading.p * 100)} %`}
-                  </div>
-                )}
-                {loadError && <div className="rounded-xl bg-danger-soft px-4 py-2 text-[12px] text-danger">{loadError}</div>}
-              </div>
-            )}
-            {engineError && <div className="absolute top-4 left-1/2 -translate-x-1/2 rounded-xl bg-danger-soft px-4 py-2 text-[12px] text-danger">{engineError}</div>}
-          </div>
+          {viewArea}
         </div>
 
         {/* right panel */}
-        <aside className="scroll-thin w-80 shrink-0 overflow-y-auto border-l border-line bg-surface/40">
-          <div className="border-b border-line p-3">
-            <Histogram
-              hist={hist}
-              info={
-                info && (
-                  <>
-                    {info.iso && <span>ISO {info.iso}</span>}
-                    {info.focalLength && <span>{Math.round(info.focalLength)} mm</span>}
-                    {info.fNumber && <span>f/{info.fNumber}</span>}
-                    {info.exposureTime && <span>{info.exposureTime} s</span>}
-                  </>
-                )
-              }
-            />
-          </div>
-          <BasicPanel {...api_} onAuto={auto} />
-          <CurvePanel {...api_} />
-          <HslPanel {...api_} />
-          <DetailPanel {...api_} />
-          <EffectsPanel {...api_} />
-          <div className="flex gap-2 p-3">
-            <Button size="sm" className="flex-1" disabled={idx <= 0} onClick={() => void previous()} title="Einstellungen des vorherigen Fotos übernehmen">
-              Vorherige
-            </Button>
-            <Button
-              size="sm"
-              className="flex-1"
-              onClick={() => {
-                const next = full(null);
-                commit("Zurückgesetzt", next);
-              }}
-            >
-              Zurücksetzen
-            </Button>
-          </div>
-          <p className="px-3 pb-4 text-[11px] text-subtle">
-            Alles bleibt veränderbar, bis du finalisierst. Gruppen: {GROUPS.length} · Doppelklick auf einen Regler setzt ihn zurück.
-          </p>
-        </aside>
+        <aside className="scroll-thin w-80 shrink-0 overflow-y-auto border-l border-line bg-surface/40">{editPanel}</aside>
       </div>
       <Filmstrip />
     </div>
@@ -700,5 +1056,27 @@ function Filmstrip() {
         </div>
       </div>
     </div>
+  );
+}
+
+/** Collapsible group in the iPad edit panel (Licht, Farbe, Effekte, Details), like Lightroom for iPad. */
+function TouchGroup({ id, title, icon, children }: { id: string; title: string; icon: React.ReactNode; children: React.ReactNode }) {
+  const key = `immerse.touchGroup.${id}`;
+  const [open, setOpen] = useState(() => (localStorage.getItem(key) ?? (id === "light" ? "1" : "0")) === "1");
+  return (
+    <section className="border-t border-line">
+      <button
+        onClick={() => {
+          localStorage.setItem(key, open ? "0" : "1");
+          setOpen(!open);
+        }}
+        className="flex h-14 w-full items-center gap-3 px-4 text-left text-[16px] font-semibold"
+      >
+        <span className="text-muted">{icon}</span>
+        <span className="flex-1">{title}</span>
+        <ChevronDown className={cn("size-5 text-subtle transition", !open && "-rotate-90")} />
+      </button>
+      {open && children}
+    </section>
   );
 }

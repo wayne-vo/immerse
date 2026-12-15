@@ -7,6 +7,7 @@ import { useScopeAssets } from "./lib/assets";
 import { JobsPanel, SettingsDialog } from "./components/dialogs";
 import { Button, cn, IconButton, Toaster } from "./components/ui";
 import { ImportDialog, openImport } from "./components/ImportDialog";
+import { useLayout } from "./lib/layout";
 import { Library } from "./pages/Library";
 import { Develop } from "./pages/Develop";
 import { Login, Logo } from "./pages/Login";
@@ -45,6 +46,7 @@ export function App() {
 function Shell() {
   const module = useApp((s) => s.module);
   const settingsOpen = useApp((s) => s.settingsOpen);
+  const layout = useLayout();
   const status = useQuery({ queryKey: ["status"], queryFn: () => api<Status>("/api/status") });
   useScopeAssets();
   useEffect(() => {
@@ -81,45 +83,54 @@ function Shell() {
     };
   }, []);
 
+  // Touch layouts: Develop brings its own top bar (like Lightroom for iPad), so the app bar steps aside.
+  const bar = layout === "desktop" || module === "library";
+  const phone = layout === "phone";
   return (
     <div className="flex h-full flex-col">
-      <header className="flex h-12 shrink-0 items-center gap-3 border-b border-line bg-bg/60 px-4">
-        <Logo size={24} />
-        <span className="font-display text-[15px] font-bold tracking-tight">
-          <span className="text-gradient">Immerse</span>
-        </span>
-        {status.data && !status.data.ok && status.data.configured && (
-          <span className="rounded-full bg-danger-soft px-2.5 py-0.5 text-[11px] text-danger">Immich nicht erreichbar</span>
-        )}
-        <div className="flex-1" />
-        <nav className="flex items-center gap-1 rounded-xl bg-surface-2/70 p-1">
-          {(
-            [
-              ["library", "Bibliothek", "G"],
-              ["develop", "Entwickeln", "D"],
-            ] as const
-          ).map(([id, label, key]) => (
-            <button
-              key={id}
-              title={`${label} (${key})`}
-              onClick={() => setState((s) => (id === "develop" && !s.current ? {} : { module: id }))}
-              className={cn(
-                "rounded-lg px-3.5 py-1 text-[13px] font-semibold transition",
-                module === id ? "bg-surface-3 text-fg shadow-card" : "text-muted hover:text-fg",
-              )}
-            >
-              {label}
-            </button>
-          ))}
-        </nav>
-        <Button size="sm" onClick={() => openImport()} icon={<ImagePlus className="size-4" />} title="Fotos von Kamera, Karte oder Festplatte importieren">
-          Importieren
-        </Button>
-        <IconButton title="Einstellungen" onClick={() => setState({ settingsOpen: true })}>
-          <SettingsIcon className="size-4" />
-        </IconButton>
-      </header>
-      <main className="min-h-0 flex-1">{module === "library" ? <Library /> : <Develop />}</main>
+      {bar && (
+        <header className="flex h-12 shrink-0 items-center gap-3 border-b border-line bg-bg px-4 touch:h-14 touch:gap-2 touch:px-3">
+          <Logo size={layout === "desktop" ? 24 : 30} />
+          {!phone && <span className="font-display text-[15px] font-bold tracking-tight touch:text-[18px]">Immerse</span>}
+          {status.data && !status.data.ok && status.data.configured && (
+            <span className="rounded-full bg-danger-soft px-2.5 py-0.5 text-[11px] text-danger">Immich nicht erreichbar</span>
+          )}
+          <div className="flex-1" />
+          <nav className="flex items-center gap-1 rounded-xl bg-surface-2/70 p-1">
+            {(
+              [
+                ["library", "Bibliothek", "G"],
+                ["develop", "Entwickeln", "D"],
+              ] as const
+            ).map(([id, label, key]) => (
+              <button
+                key={id}
+                title={`${label} (${key})`}
+                onClick={() => setState((s) => (id === "develop" && !s.current ? {} : { module: id }))}
+                className={cn(
+                  "rounded-lg px-3.5 py-1 text-[13px] font-semibold transition touch:px-4 touch:py-1.5 touch:text-[15px]",
+                  module === id ? "bg-surface-3 text-fg shadow-card" : "text-muted hover:text-fg",
+                )}
+              >
+                {label}
+              </button>
+            ))}
+          </nav>
+          {phone ? (
+            <IconButton title="Importieren" onClick={() => openImport()}>
+              <ImagePlus className="size-4" />
+            </IconButton>
+          ) : (
+            <Button size="sm" onClick={() => openImport()} icon={<ImagePlus className="size-4" />} title="Fotos von Kamera, Karte oder Festplatte importieren">
+              Importieren
+            </Button>
+          )}
+          <IconButton title="Einstellungen" onClick={() => setState({ settingsOpen: true })}>
+            <SettingsIcon className="size-4" />
+          </IconButton>
+        </header>
+      )}
+      <main className="min-h-0 flex-1">{module === "library" ? <Library /> : <Develop key={layout} />}</main>
       <SettingsDialog open={settingsOpen} onClose={() => setState({ settingsOpen: false })} />
       <JobsPanel />
       <ImportDialog />

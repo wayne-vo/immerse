@@ -4,6 +4,8 @@ import { cn, Section, Slider } from "../ui";
 import { CurveEditor } from "./CurveEditor";
 
 export interface EditApi {
+  /** Content only, without the collapsible header (touch tool panels). */
+  bare?: boolean;
   r: Full;
   /** Live change (render only). */
   set: (next: Full) => void;
@@ -12,6 +14,8 @@ export interface EditApi {
 }
 
 type BasicKey = keyof Full["basic"];
+
+const SUB = "mb-1 text-[11px] font-semibold tracking-wide text-subtle uppercase touch:mt-1 touch:text-[12.5px]";
 
 const BASIC: { k: BasicKey; label: string; min: number; max: number; step?: number }[] = [
   { k: "exposure", label: "Belichtung", min: -5, max: 5, step: 0.01 },
@@ -55,7 +59,7 @@ export function BasicPanel({ r, set, commit, onAuto }: EditApi & { onAuto?: () =
         )
       }
     >
-      <div className="mb-1 text-[11px] font-semibold tracking-wide text-subtle uppercase">Weißabgleich</div>
+      <div className={SUB}>Weißabgleich</div>
       <Slider
         label="Temperatur"
         value={r.wb.temp}
@@ -74,30 +78,34 @@ export function BasicPanel({ r, set, commit, onAuto }: EditApi & { onAuto?: () =
         onChange={(v) => set({ ...r, wb: { ...r.wb, tint: v } })}
         onCommit={(v) => commit(`Tönung ${v}`, { ...r, wb: { ...r.wb, tint: v } })}
       />
-      <div className="mt-3 mb-1 text-[11px] font-semibold tracking-wide text-subtle uppercase">Ton</div>
+      <div className={cn(SUB, "mt-3")}>Ton</div>
       {BASIC.map((x) => b(x.k, x.label, x.min, x.max, x.step))}
-      <div className="mt-3 mb-1 text-[11px] font-semibold tracking-wide text-subtle uppercase">Präsenz</div>
+      <div className={cn(SUB, "mt-3")}>Präsenz</div>
       {PRESENCE.map((x) => b(x.k, x.label, -100, 100))}
     </Section>
   );
 }
 
-export function CurvePanel({ r, set, commit }: EditApi) {
+export function CurvePanel({ r, set, commit, bare }: EditApi) {
   return (
-    <Section title="Gradationskurve" id="curve" defaultOpen={false}>
+    <Section title="Gradationskurve" id="curve" defaultOpen={false} bare={bare}>
       <CurveEditor curve={r.curve} onChange={(c) => set({ ...r, curve: c })} onCommit={(c) => commit("Gradationskurve", { ...r, curve: c })} />
     </Section>
   );
 }
 
-export function HslPanel({ r, set, commit }: EditApi) {
+export function HslPanel({ r, set, commit, bare }: EditApi) {
   const [tab, setTab] = useState<"hue" | "sat" | "lum">("hue");
   const labels = { hue: "Farbton", sat: "Sättigung", lum: "Luminanz" } as const;
   return (
-    <Section title="HSL / Farbe" id="hsl" defaultOpen={false}>
+    <Section title="HSL / Farbe" id="hsl" defaultOpen={false} bare={bare}>
       <div className="mb-2 flex gap-1 rounded-lg bg-surface-2 p-0.5">
         {(["hue", "sat", "lum"] as const).map((t) => (
-          <button key={t} onClick={() => setTab(t)} className={cn("flex-1 rounded-md py-1 text-[11.5px] font-semibold", tab === t ? "bg-surface-3 text-fg" : "text-subtle")}>
+          <button
+            key={t}
+            onClick={() => setTab(t)}
+            className={cn("flex-1 rounded-md py-1 text-[11.5px] font-semibold", tab === t ? "bg-surface-3 text-fg" : "text-subtle")}
+          >
             {labels[t]}
           </button>
         ))}
@@ -132,7 +140,7 @@ export function HslPanel({ r, set, commit }: EditApi) {
   );
 }
 
-export function DetailPanel({ r, set, commit }: EditApi) {
+export function DetailPanel({ r, set, commit, bare }: EditApi) {
   const d = (k: keyof Full["detail"], label: string, min: number, max: number, step = 1) => (
     <Slider
       label={label}
@@ -146,8 +154,8 @@ export function DetailPanel({ r, set, commit }: EditApi) {
     />
   );
   return (
-    <Section title="Details" id="detail" defaultOpen={false}>
-      <div className="mb-1 text-[11px] font-semibold tracking-wide text-subtle uppercase">Schärfen</div>
+    <Section title="Details" id="detail" defaultOpen={false} bare={bare}>
+      <div className={SUB}>Schärfen</div>
       {d("sharpen", "Betrag", 0, 150)}
       {d("radius", "Radius", 0.5, 3, 0.1)}
       {d("detail", "Details", 0, 100)}
@@ -156,7 +164,7 @@ export function DetailPanel({ r, set, commit }: EditApi) {
   );
 }
 
-export function EffectsPanel({ r, set, commit }: EditApi) {
+export function EffectsPanel({ r, set, commit, bare }: EditApi) {
   const e = (k: keyof Full["effects"], label: string, min: number, max: number) => (
     <Slider
       label={label}
@@ -169,12 +177,91 @@ export function EffectsPanel({ r, set, commit }: EditApi) {
     />
   );
   return (
-    <Section title="Effekte" id="effects" defaultOpen={false}>
-      <div className="mb-1 text-[11px] font-semibold tracking-wide text-subtle uppercase">Vignettierung nach Freistellen</div>
+    <Section title="Effekte" id="effects" defaultOpen={false} bare={bare}>
+      <div className={SUB}>Vignettierung nach Freistellen</div>
       {e("vignette", "Betrag", -100, 100)}
       {e("midpoint", "Mittelpunkt", 0, 100)}
-      <div className="mt-3 mb-1 text-[11px] font-semibold tracking-wide text-subtle uppercase">Körnung</div>
+      <div className={cn(SUB, "mt-3")}>Körnung</div>
       {e("grain", "Stärke", 0, 100)}
     </Section>
+  );
+}
+
+// ---- Lightroom-mobile grouping (touch layouts): Licht · Farbe · Effekte · Details ----------------
+
+function useBasicSlider({ r, set, commit }: EditApi) {
+  return (k: BasicKey, label: string, min: number, max: number, step = 1) => (
+    <Slider
+      key={k}
+      label={label}
+      value={r.basic[k]}
+      min={min}
+      max={max}
+      step={step}
+      def={DEF.basic[k]}
+      onChange={(v) => set({ ...r, basic: { ...r.basic, [k]: v } })}
+      onCommit={(v) => commit(`${label} ${v > 0 ? "+" : ""}${v}`, { ...r, basic: { ...r.basic, [k]: v } })}
+    />
+  );
+}
+
+export function LightBody(p: EditApi) {
+  const b = useBasicSlider(p);
+  return (
+    <div className="px-3 pb-3 touch:px-4 touch:pb-4">
+      {BASIC.map((x) => b(x.k, x.label, x.min, x.max, x.step))}
+      <div className={cn(SUB, "mt-4")}>Gradationskurve</div>
+      <CurveEditor curve={p.r.curve} onChange={(c) => p.set({ ...p.r, curve: c })} onCommit={(c) => p.commit("Gradationskurve", { ...p.r, curve: c })} />
+    </div>
+  );
+}
+
+export function ColorBody(p: EditApi) {
+  const { r, set, commit } = p;
+  const b = useBasicSlider(p);
+  return (
+    <>
+      <div className="px-3 touch:px-4">
+        <div className={SUB}>Weißabgleich</div>
+        <Slider
+          label="Temperatur"
+          value={r.wb.temp}
+          min={-100}
+          max={100}
+          track="linear-gradient(90deg,#4d7bff,#d9d9d9,#ffb547)"
+          onChange={(v) => set({ ...r, wb: { ...r.wb, temp: v } })}
+          onCommit={(v) => commit(`Temperatur ${v}`, { ...r, wb: { ...r.wb, temp: v } })}
+        />
+        <Slider
+          label="Tönung"
+          value={r.wb.tint}
+          min={-100}
+          max={100}
+          track="linear-gradient(90deg,#3fcf5a,#d9d9d9,#e14de0)"
+          onChange={(v) => set({ ...r, wb: { ...r.wb, tint: v } })}
+          onCommit={(v) => commit(`Tönung ${v}`, { ...r, wb: { ...r.wb, tint: v } })}
+        />
+        <div className={cn(SUB, "mt-3")}>Präsenz</div>
+        {b("vibrance", "Dynamik", -100, 100)}
+        {b("saturation", "Sättigung", -100, 100)}
+        <div className={cn(SUB, "mt-3")}>Farbmischung</div>
+      </div>
+      <HslPanel {...p} bare />
+    </>
+  );
+}
+
+export function EffectsBody(p: EditApi) {
+  const b = useBasicSlider(p);
+  return (
+    <>
+      <div className="px-3 touch:px-4">
+        {b("texture", "Struktur", -100, 100)}
+        {b("clarity", "Klarheit", -100, 100)}
+        {b("dehaze", "Dunst entfernen", -100, 100)}
+        <div className="h-3" />
+      </div>
+      <EffectsPanel {...p} bare />
+    </>
   );
 }

@@ -86,7 +86,7 @@ export function CropOverlay({ geo, W, H, onChange, onCommit }: { geo: Geo; W: nu
       <div className="pointer-events-none absolute inset-0" style={{ boxShadow: "none" }}>
         <div
           className="absolute"
-          style={{ left: pct(rect.x), top: pct(rect.y), width: pct(rect.w), height: pct(rect.h), boxShadow: "0 0 0 9999px rgba(10,12,18,0.62)" }}
+          style={{ left: pct(rect.x), top: pct(rect.y), width: pct(rect.w), height: pct(rect.h), boxShadow: "0 0 0 9999px rgba(0,0,0,0.62)" }}
         />
       </div>
       <div

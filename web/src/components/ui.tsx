@@ -19,15 +19,15 @@ export function Button({
   ...rest
 }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: Variant; size?: "xs" | "sm" | "md"; loading?: boolean; icon?: ReactNode }) {
   const variants: Record<Variant, string> = {
-    primary: "bg-accent-gradient text-accent-fg shadow-[0_8px_24px_-10px_var(--accent)] hover:brightness-110",
+    primary: "bg-accent text-accent-fg hover:bg-accent-2",
     secondary: "bg-surface-2 text-fg border border-line hover:border-line-strong hover:bg-surface-3",
     ghost: "text-muted hover:text-fg hover:bg-surface-2",
     danger: "bg-danger-soft text-danger hover:brightness-110",
   };
   const sizes = {
-    xs: "h-6 px-2 text-[11px] gap-1 rounded-md",
-    sm: "h-7 px-2.5 text-[12px] gap-1.5 rounded-lg",
-    md: "h-9 px-3.5 text-[13px] gap-2 rounded-xl",
+    xs: "h-6 px-2 text-[11px] gap-1 rounded-md touch:h-8 touch:px-2.5 touch:text-[13px]",
+    sm: "h-7 px-2.5 text-[12px] gap-1.5 rounded-lg touch:h-9 touch:px-3 touch:text-[14px]",
+    md: "h-9 px-3.5 text-[13px] gap-2 rounded-xl touch:h-11 touch:px-4 touch:text-[15px]",
   };
   return (
     <button
@@ -51,7 +51,7 @@ export function IconButton({ active, className, ...rest }: ButtonHTMLAttributes<
     <button
       {...rest}
       className={cn(
-        "inline-flex size-8 items-center justify-center rounded-lg transition disabled:opacity-40",
+        "inline-flex size-8 items-center justify-center rounded-lg transition disabled:opacity-40 touch:size-10 touch:[&>svg]:size-5",
         active ? "bg-accent-soft text-accent" : "text-muted hover:bg-surface-2 hover:text-fg",
         className,
       )}
@@ -64,7 +64,7 @@ export function Input({ className, ...rest }: InputHTMLAttributes<HTMLInputEleme
     <input
       {...rest}
       className={cn(
-        "h-9 w-full rounded-lg border border-line bg-surface-2 px-3 text-[13px] text-fg placeholder:text-subtle outline-none transition focus:border-accent focus:ring-4 focus:ring-accent-soft",
+        "h-9 w-full rounded-lg border border-line bg-surface-2 px-3 text-[13px] touch:h-11 touch:text-[16px] text-fg placeholder:text-subtle outline-none transition focus:border-accent focus:ring-4 focus:ring-accent-soft",
         className,
       )}
     />
@@ -74,18 +74,18 @@ export function Input({ className, ...rest }: InputHTMLAttributes<HTMLInputEleme
 export function Field({ label, hint, children }: { label: string; hint?: ReactNode; children: ReactNode }) {
   return (
     <label className="block space-y-1.5">
-      <span className="text-[12px] font-semibold text-muted">{label}</span>
+      <span className="text-[12px] font-semibold text-muted touch:text-[14px]">{label}</span>
       {children}
-      {hint && <span className="block text-[11px] text-subtle">{hint}</span>}
+      {hint && <span className="block text-[11px] text-subtle touch:text-[13px]">{hint}</span>}
     </label>
   );
 }
 
 export function Toggle({ checked, onChange, label }: { checked: boolean; onChange: (v: boolean) => void; label?: ReactNode }) {
   return (
-    <button type="button" onClick={() => onChange(!checked)} className="flex items-center gap-2.5 text-left text-[13px]">
+    <button type="button" onClick={() => onChange(!checked)} className="flex items-center gap-2.5 text-left text-[13px] touch:text-[15px]">
       <span className={cn("relative h-5 w-9 shrink-0 rounded-full transition", checked ? "bg-accent" : "bg-surface-3")}>
-        <span className={cn("absolute top-0.5 size-4 rounded-full bg-white shadow transition-all", checked ? "left-[18px]" : "left-0.5")} />
+        <span className={cn("absolute top-0.5 size-4 rounded-full shadow transition-all", checked ? "left-[18px] bg-bg" : "left-0.5 bg-white")} />
       </span>
       {label}
     </button>
@@ -94,7 +94,7 @@ export function Toggle({ checked, onChange, label }: { checked: boolean; onChang
 
 export function Checkbox({ checked, onChange, label }: { checked: boolean; onChange: (v: boolean) => void; label: ReactNode }) {
   return (
-    <label className="flex cursor-pointer items-center gap-2 py-1 text-[13px]">
+    <label className="flex cursor-pointer items-center gap-2 py-1 text-[13px] touch:py-1.5 touch:text-[15px]">
       <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} className="size-4 accent-[var(--accent)]" />
       {label}
     </label>
@@ -108,12 +108,15 @@ export function Section({
   defaultOpen = true,
   right,
   id,
+  bare,
 }: {
   title: string;
   children: ReactNode;
   defaultOpen?: boolean;
   right?: ReactNode;
   id?: string;
+  /** Only the content, without header (used inside the touch tool panels). */
+  bare?: boolean;
 }) {
   const key = id ? `immerse.section.${id}` : null;
   const [open, setOpen] = useState(() => {
@@ -121,23 +124,24 @@ export function Section({
     const v = localStorage.getItem(key);
     return v === null ? defaultOpen : v === "1";
   });
+  if (bare) return <div className="px-3 pb-3 touch:px-4 touch:pb-4">{children}</div>;
   return (
     <section className="border-b border-line">
-      <div className="flex h-9 items-center gap-2 px-3">
+      <div className="flex h-9 items-center gap-2 px-3 touch:h-12 touch:px-4">
         <button
           type="button"
           onClick={() => {
             setOpen(!open);
             if (key) localStorage.setItem(key, open ? "0" : "1");
           }}
-          className="flex flex-1 items-center gap-1.5 text-left text-[12px] font-semibold tracking-wide text-fg/90 hover:text-fg"
+          className="flex flex-1 items-center gap-1.5 text-left text-[12px] font-semibold tracking-wide text-fg/90 hover:text-fg touch:text-[15px]"
         >
           <ChevronDown className={cn("size-3.5 text-subtle transition", !open && "-rotate-90")} />
           {title}
         </button>
         {right}
       </div>
-      {open && <div className="px-3 pb-3">{children}</div>}
+      {open && <div className="px-3 pb-3 touch:px-4 touch:pb-4">{children}</div>}
     </section>
   );
 }
@@ -173,6 +177,13 @@ export function Slider({
 }) {
   const [editing, setEditing] = useState<string | null>(null);
   const last = useRef(0);
+  // iOS does not always send pointerup for a range input; touchend is the fallback. Commit each value once.
+  const committed = useRef<number | null>(null);
+  const fire = (v: number) => {
+    if (committed.current === v) return;
+    committed.current = v;
+    onCommit?.(v);
+  };
   const reset = () => {
     onChange(def);
     onCommit?.(def);
@@ -180,8 +191,8 @@ export function Slider({
   const shown = format ? format(value) : value > 0 && min < 0 ? `+${round(value, step)}` : String(round(value, step));
   const changed = Math.abs(value - def) > 1e-9;
   return (
-    <div className={cn("group py-[3px]", disabled && "pointer-events-none opacity-40")}>
-      <div className="flex items-center justify-between text-[12px]">
+    <div className={cn("group py-[3px] touch:py-1.5", disabled && "pointer-events-none opacity-40")}>
+      <div className="flex items-center justify-between text-[12px] touch:text-[15px]">
         <button type="button" onDoubleClick={reset} className={cn("truncate text-left", changed ? "text-fg" : "text-muted")} title="Doppelklick: zurücksetzen">
           {label}
         </button>
@@ -207,7 +218,11 @@ export function Slider({
             className="h-5 w-14 rounded bg-surface-3 px-1 text-right text-[12px] tabular-nums outline-none"
           />
         ) : (
-          <button type="button" onClick={() => setEditing(String(round(value, step)))} className="w-14 text-right tabular-nums text-muted hover:text-fg">
+          <button
+            type="button"
+            onClick={() => setEditing(String(round(value, step)))}
+            className="w-14 text-right tabular-nums text-muted hover:text-fg touch:w-16"
+          >
             {shown}
           </button>
         )}
@@ -221,9 +236,11 @@ export function Slider({
         value={value}
         style={track ? ({ "--track": track } as React.CSSProperties) : undefined}
         onChange={(e) => onChange(Number(e.target.value))}
-        onPointerUp={(e) => onCommit?.(Number((e.target as HTMLInputElement).value))}
-        onKeyUp={(e) => onCommit?.(Number((e.target as HTMLInputElement).value))}
+        onPointerUp={(e) => fire(Number((e.target as HTMLInputElement).value))}
+        onTouchEnd={(e) => fire(Number((e.target as HTMLInputElement).value))}
+        onKeyUp={(e) => fire(Number((e.target as HTMLInputElement).value))}
         onPointerDown={(e) => {
+          committed.current = null;
           const now = performance.now();
           if (now - last.current < 330) {
             e.preventDefault();
@@ -241,7 +258,21 @@ function round(v: number, step: number) {
   return Number(v.toFixed(d));
 }
 
-export function Modal({ open, onClose, title, children, footer, wide }: { open: boolean; onClose: () => void; title: string; children: ReactNode; footer?: ReactNode; wide?: boolean }) {
+export function Modal({
+  open,
+  onClose,
+  title,
+  children,
+  footer,
+  wide,
+}: {
+  open: boolean;
+  onClose: () => void;
+  title: string;
+  children: ReactNode;
+  footer?: ReactNode;
+  wide?: boolean;
+}) {
   useEffect(() => {
     if (!open) return;
     const h = (e: KeyboardEvent) => e.key === "Escape" && onClose();
@@ -251,9 +282,14 @@ export function Modal({ open, onClose, title, children, footer, wide }: { open: 
   if (!open) return null;
   return createPortal(
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className={cn("animate-fade-up flex max-h-[90vh] w-full flex-col rounded-2xl border border-line bg-surface shadow-float", wide ? "max-w-2xl" : "max-w-md")}>
+      <div
+        className={cn(
+          "animate-fade-up flex max-h-[90vh] w-full flex-col rounded-2xl border border-line bg-surface shadow-float",
+          wide ? "max-w-2xl" : "max-w-md",
+        )}
+      >
         <div className="flex items-center justify-between border-b border-line px-5 py-3.5">
-          <h2 className="font-display text-[15px] font-semibold">{title}</h2>
+          <h2 className="font-display text-[15px] font-semibold touch:text-[17px]">{title}</h2>
           <IconButton onClick={onClose} aria-label="Schließen">
             <X className="size-4" />
           </IconButton>
@@ -277,10 +313,13 @@ export function toast(text: string, tone: Toast["tone"] = "info") {
   const t = { id: ++toastId, text, tone };
   toasts = [...toasts, t];
   listeners.forEach((l) => l(toasts));
-  setTimeout(() => {
-    toasts = toasts.filter((x) => x.id !== t.id);
-    listeners.forEach((l) => l(toasts));
-  }, tone === "error" ? 7000 : 3500);
+  setTimeout(
+    () => {
+      toasts = toasts.filter((x) => x.id !== t.id);
+      listeners.forEach((l) => l(toasts));
+    },
+    tone === "error" ? 7000 : 3500,
+  );
 }
 
 export function Toaster() {

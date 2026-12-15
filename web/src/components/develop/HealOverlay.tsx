@@ -90,7 +90,7 @@ export function HealOverlay({
               <g key={i} opacity={sel ? 1 : 0.75}>
                 <line x1={`${d.u}%`} y1={`${d.v}%`} x2={`${src.u}%`} y2={`${src.v}%`} stroke="white" strokeOpacity={0.5} strokeWidth={1} />
                 <circle cx={`${src.u}%`} cy={`${src.v}%`} r={r} fill="none" stroke="white" strokeWidth={sel ? 1.6 : 1} strokeDasharray="4 3" />
-                <circle cx={`${d.u}%`} cy={`${d.v}%`} r={r} fill="none" stroke={sel ? "#8b7bff" : "white"} strokeWidth={sel ? 2 : 1.2} />
+                <circle cx={`${d.u}%`} cy={`${d.v}%`} r={r} fill="none" stroke={sel ? "#ffd60a" : "white"} strokeWidth={sel ? 2 : 1.2} />
               </g>
             );
           })}

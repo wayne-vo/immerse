@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Calendar, ChevronRight, Heart, Images, Loader2, SlidersHorizontal, Star } from "lucide-react";
+import { Calendar, ChevronRight, Heart, Menu, PanelRight, Images, Loader2, SlidersHorizontal, Star } from "lucide-react";
 import { api, type AssetInfo } from "../lib/api";
 import { scopeTitle } from "../lib/assets";
 import { pasteSettings } from "../lib/actions";
@@ -8,19 +8,70 @@ import { getState, selectClick, setState, targets, useApp, visibleAssets } from 
 import { BulkSection, PresetList, applyPreset, currentRecipeFromServer } from "../components/QuickPanel";
 import { Thumb } from "../components/Thumb";
 import { AlbumTree, ScopeItem } from "../components/Albums";
-import { cn, Section, Toggle } from "../components/ui";
+import { Button, cn, IconButton, Section, Toggle } from "../components/ui";
+import { useLayout } from "../lib/layout";
 
 export function Library() {
+  const layout = useLayout();
+  const [catalog, setCatalog] = useState(false);
+  const [panel, setPanel] = useState(false);
+  const right = (
+    <>
+      <InfoSection />
+      <PresetList onApply={(p) => void applyPreset(p, targets())} />
+      <BulkSection getCurrentRecipe={currentRecipeFromServer} />
+    </>
+  );
+  if (layout === "desktop")
+    return (
+      <div className="flex h-full">
+        <aside className="scroll-thin w-60 shrink-0 overflow-y-auto border-r border-line bg-surface/40">
+          <Catalog />
+        </aside>
+        <Grid />
+        <aside className="scroll-thin w-72 shrink-0 overflow-y-auto border-l border-line bg-surface/40">{right}</aside>
+      </div>
+    );
+  // Touch: catalog left (drawer on the phone), actions on demand (drawer from the right).
+  const phone = layout === "phone";
   return (
-    <div className="flex h-full">
-      <aside className="scroll-thin w-60 shrink-0 overflow-y-auto border-r border-line bg-surface/40">
-        <Catalog />
-      </aside>
-      <Grid />
-      <aside className="scroll-thin w-72 shrink-0 overflow-y-auto border-l border-line bg-surface/40">
-        <InfoSection />
-        <PresetList onApply={(p) => void applyPreset(p, targets())} />
-        <BulkSection getCurrentRecipe={currentRecipeFromServer} />
+    <div className="relative flex h-full">
+      {!phone && (
+        <aside className="scroll-thin w-72 shrink-0 overflow-y-auto border-r border-line bg-surface/40">
+          <Catalog />
+        </aside>
+      )}
+      <Grid onCatalog={phone ? () => setCatalog(true) : undefined} onPanel={() => setPanel(!panel)} panelOpen={panel} />
+      {!phone && panel && <aside className="scroll-thin w-80 shrink-0 overflow-y-auto border-l border-line bg-surface/40">{right}</aside>}
+      {phone && (
+        <Drawer open={catalog} side="left" onClose={() => setCatalog(false)}>
+          <div onClick={(e) => (e.target as HTMLElement).closest("button[data-scope]") && setCatalog(false)}>
+            <Catalog />
+          </div>
+        </Drawer>
+      )}
+      {phone && (
+        <Drawer open={panel} side="right" onClose={() => setPanel(false)}>
+          {right}
+        </Drawer>
+      )}
+    </div>
+  );
+}
+
+/** Slide-over panel for the phone. */
+function Drawer({ open, side, onClose, children }: { open: boolean; side: "left" | "right"; onClose: () => void; children: React.ReactNode }) {
+  return (
+    <div className={cn("fixed inset-0 z-40 transition", open ? "visible" : "pointer-events-none invisible")}>
+      <div className={cn("absolute inset-0 bg-black/60 transition-opacity", open ? "opacity-100" : "opacity-0")} onClick={onClose} />
+      <aside
+        className={cn(
+          "scroll-thin absolute top-0 bottom-0 w-[86%] max-w-sm overflow-y-auto border-line bg-surface pt-[var(--top-strip,0px)] pb-[env(safe-area-inset-bottom)] shadow-float transition-transform duration-200",
+          side === "left" ? "left-0 border-r" : "right-0 border-l",
+          open ? "translate-x-0" : side === "left" ? "-translate-x-full" : "translate-x-full",
+        )}
+      >
+        {children}
       </aside>
     </div>
   );
@@ -37,7 +88,9 @@ function Catalog() {
     }
     return [...m.entries()];
   }, [months.data]);
-  const [openYear, setOpenYear] = useState<string | null>(() => getState().scope.kind === "month" ? (getState().scope as { month: string }).month.slice(0, 4) : null);
+  const [openYear, setOpenYear] = useState<string | null>(() =>
+    getState().scope.kind === "month" ? (getState().scope as { month: string }).month.slice(0, 4) : null,
+  );
   return (
     <>
       <Section title="Katalog" id="catalog">
@@ -51,7 +104,7 @@ function Catalog() {
           <div key={y}>
             <button
               onClick={() => setOpenYear(openYear === y ? null : y)}
-              className="flex w-full items-center gap-1.5 rounded-lg px-1 py-1.5 text-left text-[12.5px] font-semibold text-muted hover:text-fg"
+              className="flex w-full items-center gap-1.5 rounded-lg px-1 py-1.5 text-left text-[12.5px] font-semibold text-muted hover:text-fg touch:py-2.5 touch:text-[15px]"
             >
               <ChevronRight className={cn("size-3.5 transition", openYear === y && "rotate-90")} />
               <Calendar className="size-3.5" />
@@ -78,7 +131,10 @@ function Catalog() {
   );
 }
 
-function Grid() {
+function Grid({ onCatalog, onPanel, panelOpen }: { onCatalog?: () => void; onPanel?: () => void; panelOpen?: boolean } = {}) {
+  const layout = useLayout();
+  const touch = layout !== "desktop";
+  const selectMode = useApp((s) => s.selectMode);
   const scope = useApp((s) => s.scope);
   const all = useApp((s) => s.assets);
   const rawOnly = useApp((s) => s.rawOnly);
@@ -86,7 +142,7 @@ function Grid() {
   const selection = useApp((s) => s.selection);
   const current = useApp((s) => s.current);
   const sel = useMemo(() => new Set(selection), [selection]);
-  const [size, setSize] = useState(() => Number(localStorage.getItem("immerse.gridSize") ?? 168));
+  const [chosenSize, setSize] = useState(() => Number(localStorage.getItem(touch ? "immerse.gridSizeTouch" : "immerse.gridSize") ?? (touch ? 200 : 168)));
   const ref = useRef<HTMLDivElement>(null);
   const [vp, setVp] = useState({ w: 800, h: 600, top: 0 });
   const loading = useQuery({ queryKey: ["assets", scope], enabled: false }).isFetching && !all.length;
@@ -97,10 +153,12 @@ function Grid() {
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
-  useEffect(() => localStorage.setItem("immerse.gridSize", String(size)), [size]);
+  useEffect(() => localStorage.setItem(touch ? "immerse.gridSizeTouch" : "immerse.gridSize", String(chosenSize)), [chosenSize, touch]);
 
-  const gap = 8;
-  const pad = 16;
+  const gap = layout === "phone" ? 3 : 8;
+  const pad = layout === "phone" ? 3 : 16;
+  // Phone: three (portrait) or more columns filling the width, like the Photos app.
+  const size = layout === "phone" ? Math.floor((vp.w - pad * 2 - gap * 2) / 3) - 1 : chosenSize;
   const cols = Math.max(1, Math.floor((vp.w - pad * 2 + gap) / (size + gap)));
   const cell = Math.floor((vp.w - pad * 2 - gap * (cols - 1)) / cols);
   const rowH = cell + gap;
@@ -149,17 +207,59 @@ function Grid() {
 
   return (
     <div className="flex min-w-0 flex-1 flex-col bg-canvas/60">
-      <div className="flex h-11 shrink-0 items-center gap-3 border-b border-line px-4">
-        <h1 className="min-w-0 truncate font-display text-[14px] font-semibold whitespace-nowrap">{scopeTitle(scope)}</h1>
-        <span className="text-[12px] whitespace-nowrap text-subtle tabular-nums">
-          {list.length} Fotos{selection.length > 1 ? ` · ${selection.length} ausgewählt` : ""}
+      <div className="flex h-11 shrink-0 items-center gap-3 border-b border-line px-4 touch:h-14 touch:gap-2 touch:px-3">
+        {onCatalog && (
+          <IconButton title="Katalog und Alben" onClick={onCatalog}>
+            <Menu className="size-4" />
+          </IconButton>
+        )}
+        <h1 className="min-w-0 truncate font-display text-[14px] font-semibold whitespace-nowrap touch:text-[17px]">{scopeTitle(scope)}</h1>
+        <span className="text-[12px] whitespace-nowrap text-subtle tabular-nums touch:text-[14px]">
+          {list.length}
+          {layout === "phone" ? "" : " Fotos"}
+          {selection.length > 1 ? ` · ${selection.length} ausgewählt` : ""}
         </span>
         {loading && <Loader2 className="size-4 animate-spin text-subtle" />}
         <div className="flex-1" />
-        <Toggle checked={rawOnly} onChange={(v) => setState({ rawOnly: v })} label={<span className="text-[12px] whitespace-nowrap text-muted">Nur RAW</span>} />
-        <input type="range" className="lr shrink-0" style={{ width: 112 }} min={100} max={320} value={size} onChange={(e) => setSize(Number(e.target.value))} title="Miniaturgröße" />
+        {layout !== "phone" && (
+          <Toggle
+            checked={rawOnly}
+            onChange={(v) => setState({ rawOnly: v })}
+            label={<span className="text-[12px] whitespace-nowrap text-muted touch:text-[14px]">Nur RAW</span>}
+          />
+        )}
+        {layout !== "phone" && (
+          <input
+            type="range"
+            className="lr shrink-0"
+            style={{ width: 112 }}
+            min={touch ? 140 : 100}
+            max={touch ? 360 : 320}
+            value={chosenSize}
+            onChange={(e) => setSize(Number(e.target.value))}
+            title="Miniaturgröße"
+          />
+        )}
+        {touch && (
+          <Button
+            size="sm"
+            variant={selectMode ? "primary" : "secondary"}
+            onClick={() => setState((s) => ({ selectMode: !s.selectMode, selection: s.selectMode ? [] : s.selection }))}
+          >
+            {selectMode ? "Fertig" : "Auswählen"}
+          </Button>
+        )}
+        {onPanel && (
+          <IconButton title="Info, Presets und Aktionen" active={panelOpen} onClick={onPanel}>
+            <PanelRight className="size-4" />
+          </IconButton>
+        )}
       </div>
-      <div ref={ref} className="scroll-thin relative min-h-0 flex-1 overflow-y-auto" onScroll={(e) => setVp((v) => ({ ...v, top: (e.target as HTMLDivElement).scrollTop }))}>
+      <div
+        ref={ref}
+        className="scroll-thin relative min-h-0 flex-1 overflow-y-auto"
+        onScroll={(e) => setVp((v) => ({ ...v, top: (e.target as HTMLDivElement).scrollTop }))}
+      >
         <div style={{ height: rows * rowH + pad * 2 }} className="relative">
           {Array.from({ length: Math.max(0, last - first) }, (_, k) => {
             const r = first + k;
@@ -170,9 +270,15 @@ function Grid() {
                     key={a.id}
                     a={a}
                     size={cell}
+                    fill={layout === "phone"}
                     selected={sel.has(a.id)}
                     current={a.id === current}
-                    onClick={(e) => selectClick(a.id, e)}
+                    onClick={(e) => {
+                      // Touch: a tap opens the photo (like Lightroom/Photos), in select mode it toggles.
+                      if (touch && selectMode) selectClick(a.id, { metaKey: true, ctrlKey: true, shiftKey: false });
+                      else if (touch) setState({ current: a.id, selection: [a.id], anchor: a.id, module: "develop" });
+                      else selectClick(a.id, e);
+                    }}
                     onDoubleClick={() => setState({ current: a.id, module: "develop" })}
                   />
                 ))}
@@ -194,7 +300,12 @@ function Grid() {
 function InfoSection() {
   const current = useApp((s) => s.current);
   const { data: info } = useQuery({ queryKey: ["info", current], queryFn: () => api<AssetInfo>(`/api/assets/${current}/info`), enabled: !!current });
-  if (!current || !info) return <Section title="Info" id="info">{<p className="text-[12px] text-subtle">Kein Foto ausgewählt</p>}</Section>;
+  if (!current || !info)
+    return (
+      <Section title="Info" id="info">
+        {<p className="text-[12px] text-subtle">Kein Foto ausgewählt</p>}
+      </Section>
+    );
   return (
     <Section title="Info" id="info">
       <div className="space-y-1 text-[12px]">

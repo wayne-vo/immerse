@@ -14,6 +14,8 @@ export interface AppState {
   clipboard: { recipe: Recipe; groups: Group[] } | null;
   rawOnly: boolean;
   settingsOpen: boolean;
+  /** Touch: taps select instead of opening the photo. */
+  selectMode: boolean;
 }
 
 function loadScope(): Scope {
@@ -42,6 +44,7 @@ let state: AppState = {
   })(),
   rawOnly: localStorage.getItem("immerse.rawOnly") === "1",
   settingsOpen: false,
+  selectMode: false,
 };
 
 const subs = new Set<() => void>();
