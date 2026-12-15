@@ -11,7 +11,7 @@
   Zweierpotenzen mit (`renderZ`, max. Quellauflösung). Overlays darin rechnen über `getBoundingClientRect` zurück und
   teilen Strichstärken durch den Zoom. Die Fotobox hat `will-change: transform` und wird daher als Bitmap skaliert:
   Kreise des Reparieren-Werkzeugs zeichnet `HealOverlay` deshalb per Portal in Bildschirmkoordinaten in `viewRef`
-  (bleiben gestochen scharf), nur die Griffe liegen in der Box. Zwei Finger werden in der Capture-Phase abgefangen; Touch-Punkte beim
+  (bleiben gestochen scharf), nur die Griffe liegen in der Box. Nicht gewählte Punkte nur als kleiner Ring (antippen = wählen, nochmal = abwählen); der Größen-Ring liegt in `Develop` mittig über dem Foto und bleibt, solange der Finger auf dem Regler ist. Zwei Finger werden in der Capture-Phase abgefangen; Touch-Punkte beim
   Reparieren erst beim Loslassen setzen, damit ein Pinch sie verwerfen kann.
 - Volle Auflösung: Entwickeln lädt zuerst die Bearbeitungskopie (`PREVIEW_EDGE` 3200, RAW halb), beim Zoomen über
   1:1 oder im Werkzeug Reparieren lädt es `size=full` im Hintergrund nach (`FULL_EDGE` je Layout: Telefon 4096,

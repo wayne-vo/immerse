@@ -128,6 +128,13 @@ export function Develop() {
   const [quickAi, setQuickAi] = useState(false);
   const aiTool = ai?.segment ? aiToolPick : "brush";
   const peekTimer = useRef(0);
+  const sizeHeld = useRef(false);
+  /** shows the brush size ring in the middle of the photo for `ms` */
+  const showPeek = (ms: number) => {
+    setPeek(true);
+    window.clearTimeout(peekTimer.current);
+    peekTimer.current = window.setTimeout(() => setPeek(false), ms);
+  };
   const [view, setView] = useState({ w: 800, h: 600 });
   const [hist, setHist] = useState<Hist>(null);
   const [brush, setBrush] = useState({ r: 0.012, mode: "remove" as Spot["mode"], feather: 0.5 });
@@ -769,7 +776,22 @@ export function Develop() {
           ))}
         </div>
       )}
-      <div className={cn("w-44", brush.mode === "ai" && aiTool === "tap" && "hidden")}>
+      <div
+        className={cn("w-44", brush.mode === "ai" && aiTool === "tap" && "hidden")}
+        // the size ring stays in the middle of the photo while the finger is on the slider
+        onPointerDownCapture={() => {
+          sizeHeld.current = true;
+          showPeek(10000);
+        }}
+        onPointerUpCapture={() => {
+          sizeHeld.current = false;
+          showPeek(700);
+        }}
+        onTouchEndCapture={() => {
+          sizeHeld.current = false;
+          showPeek(700);
+        }}
+      >
         <Slider
           label="Größe"
           value={Math.round(brush.r * 1000)}
@@ -778,9 +800,8 @@ export function Develop() {
           onChange={(v) => {
             setBrush({ ...brush, r: v / 1000 });
             if (selSpot >= 0) setR({ ...r, spots: r.spots.map((s, i) => (i === selSpot ? { ...s, r: v / 1000 } : s)) });
-            setPeek(true);
-            window.clearTimeout(peekTimer.current);
-            peekTimer.current = window.setTimeout(() => setPeek(false), 1500);
+            // while held: until the finger lifts (10 s fallback if iOS drops the end event)
+            showPeek(sizeHeld.current ? 10000 : 1500);
           }}
           onCommit={() => selSpot >= 0 && commit("Punktgröße")}
           format={(v) => String(v)}
@@ -977,7 +998,6 @@ export function Develop() {
               srcH={H}
               outW={out.w}
               brush={selSpot >= 0 ? (r.spots[selSpot]?.r ?? brush.r) : brush.r}
-              peek={peek}
               zoom={zv.s}
               pan={zv}
               blocked={(t) => multiAt.current >= t}
@@ -1019,6 +1039,20 @@ export function Develop() {
           )}
           {loadError && <div className="rounded-xl bg-danger-soft px-4 py-2 text-[12px] text-danger">{loadError}</div>}
         </div>
+      )}
+      {peek && tool === "heal" && css && out && (
+        // brush size preview in screen pixels, for every brush mode (also while a spot is selected)
+        <svg className="pointer-events-none absolute inset-0 z-20 h-full w-full">
+          {(() => {
+            const rad = (selSpot >= 0 ? (r.spots[selSpot]?.r ?? brush.r) : brush.r) * Math.max(W, H) * ((css.w * zv.s) / out.w);
+            return (
+              <>
+                <circle cx="50%" cy="50%" r={rad} fill="rgba(255,255,255,0.12)" stroke="black" strokeOpacity={0.5} strokeWidth={3} />
+                <circle cx="50%" cy="50%" r={rad} fill="none" stroke="white" strokeWidth={1.5} />
+              </>
+            );
+          })()}
+        </svg>
       )}
       {hiRes.state === "loading" && !aiBusy && (
         <div className="glass pointer-events-none absolute top-4 left-1/2 flex -translate-x-1/2 items-center gap-2 rounded-full border border-line px-3 py-1 text-[12px] text-muted">

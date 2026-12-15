@@ -20,7 +20,6 @@ export function HealOverlay({
   srcH,
   outW,
   brush,
-  peek,
   zoom = 1,
   pan = { x: 0, y: 0 },
   blocked,
@@ -40,8 +39,6 @@ export function HealOverlay({
   outW: number;
   /** brush radius relative to the long edge */
   brush: number;
-  /** show the brush size in the middle of the photo (while the size slider moves) */
-  peek?: boolean;
   /** CSS zoom of the photo box; strokes are divided by it to stay thin on screen */
   zoom?: number;
   /** pan of the photo box in screen pixels (the size preview stays in the middle of the view) */
@@ -60,7 +57,7 @@ export function HealOverlay({
   // the box transform is applied in the same render: measure again once it is in the DOM
   const [, remeasure] = useState(0);
   useLayoutEffect(() => remeasure((n) => n + 1), [zoom, pan.x, pan.y, layer, srcW, srcH]);
-  const drag = useRef<{ i: number; which: "src" | "dst"; moved: boolean } | null>(null);
+  const drag = useRef<{ i: number; which: "src" | "dst"; moved: boolean; wasSel: boolean } | null>(null);
   const pending = useRef<{ id: number; cx: number; cy: number; t: number; u: number; v: number } | null>(null);
   const inv = invert(matrix);
   const box = () => ref.current!.getBoundingClientRect();
@@ -121,6 +118,8 @@ export function HealOverlay({
       }}
       onPointerUp={(e) => {
         if (drag.current?.moved) onMoveCommit();
+        // tapping the selected spot again deselects it
+        else if (drag.current?.wasSel) onSelect(-1);
         drag.current = null;
         const p = pending.current;
         pending.current = null;
@@ -144,28 +143,30 @@ export function HealOverlay({
               const r = s.r * long * pxPerSrc * k;
               const sel = i === selected;
               return (
-                <g key={i} opacity={sel ? 1 : 0.55}>
-                  {s.mode !== "remove" && s.mode !== "ai" && (
-                    <>
-                      <line x1={d.x} y1={d.y} x2={src.x} y2={src.y} stroke="white" strokeOpacity={0.5} strokeWidth={1} />
-                      <circle cx={src.x} cy={src.y} r={r} fill="none" stroke="white" strokeWidth={sel ? 1.6 : 1} strokeDasharray="4 3" />
-                    </>
-                  )}
-                  <circle cx={d.x} cy={d.y} r={r} fill="none" stroke="black" strokeOpacity={0.35} strokeWidth={sel ? 3.5 : 2.5} />
-                  <circle cx={d.x} cy={d.y} r={r} fill="none" stroke={sel ? "#ffd60a" : "white"} strokeWidth={sel ? 1.8 : 1.1} />
-                </g>
+                // unselected spots only get a small marker (tap it to select); full rings made the photo hard to read
+                !sel ? (
+                  <g key={i} opacity={0.75}>
+                    <circle cx={d.x} cy={d.y} r={5} fill="none" stroke="black" strokeOpacity={0.45} strokeWidth={3} />
+                    <circle cx={d.x} cy={d.y} r={5} fill="none" stroke="white" strokeWidth={1.2} />
+                  </g>
+                ) : (
+                  <g key={i}>
+                    {s.mode !== "remove" && s.mode !== "ai" && (
+                      <>
+                        <line x1={d.x} y1={d.y} x2={src.x} y2={src.y} stroke="white" strokeOpacity={0.5} strokeWidth={1} />
+                        <circle cx={src.x} cy={src.y} r={r} fill="none" stroke="white" strokeWidth={sel ? 1.6 : 1} strokeDasharray="4 3" />
+                      </>
+                    )}
+                    <circle cx={d.x} cy={d.y} r={r} fill="none" stroke="black" strokeOpacity={0.35} strokeWidth={sel ? 3.5 : 2.5} />
+                    <circle cx={d.x} cy={d.y} r={r} fill="none" stroke={sel ? "#ffd60a" : "white"} strokeWidth={sel ? 1.8 : 1.1} />
+                  </g>
+                )
               );
             })}
             {hover && lb && !drag.current && (
               <g>
                 <circle cx={hover.x - lb.left} cy={hover.y - lb.top} r={brushPx} fill="none" stroke="black" strokeOpacity={0.4} strokeWidth={3} />
                 <circle cx={hover.x - lb.left} cy={hover.y - lb.top} r={brushPx} fill="rgba(255,255,255,0.06)" stroke="white" strokeWidth={1.3} />
-              </g>
-            )}
-            {peek && !hover && lb && (
-              <g>
-                <circle cx={lb.width / 2} cy={lb.height / 2} r={brushPx} fill="rgba(255,255,255,0.12)" stroke="black" strokeOpacity={0.5} strokeWidth={3} />
-                <circle cx={lb.width / 2} cy={lb.height / 2} r={brushPx} fill="none" stroke="white" strokeWidth={1.5} />
               </g>
             )}
           </svg>,
@@ -179,8 +180,8 @@ export function HealOverlay({
           const src = toScreen(s.sx, s.sy);
           const grab = (which: "src" | "dst") => (e: React.PointerEvent) => {
             e.stopPropagation();
+            drag.current = { i, which, moved: false, wasSel: i === selected };
             onSelect(i);
-            drag.current = { i, which, moved: false };
             ref.current!.setPointerCapture(e.pointerId);
           };
           return (
