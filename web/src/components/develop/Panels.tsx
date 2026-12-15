@@ -141,16 +141,16 @@ export function HslPanel({ r, set, commit, bare }: EditApi) {
 }
 
 export function DetailPanel({ r, set, commit, bare }: EditApi) {
-  const d = (k: keyof Full["detail"], label: string, min: number, max: number, step = 1) => (
+  const d = (k: keyof Full["detail"], label: string, min: number, max: number, step = 1, what = "Schärfen") => (
     <Slider
       label={label}
-      value={r.detail[k]}
+      value={r.detail[k] ?? 0}
       min={min}
       max={max}
       step={step}
       def={DEF.detail[k]}
       onChange={(v) => set({ ...r, detail: { ...r.detail, [k]: v } })}
-      onCommit={(v) => commit(`Schärfen ${label} ${v}`, { ...r, detail: { ...r.detail, [k]: v } })}
+      onCommit={(v) => commit(`${what} ${label} ${v}`, { ...r, detail: { ...r.detail, [k]: v } })}
     />
   );
   return (
@@ -159,7 +159,10 @@ export function DetailPanel({ r, set, commit, bare }: EditApi) {
       {d("sharpen", "Betrag", 0, 150)}
       {d("radius", "Radius", 0.5, 3, 0.1)}
       {d("detail", "Details", 0, 100)}
-      <p className="mt-1 text-[11px] text-subtle">Schärfen wirkt in voller Größe am stärksten – in der Vorschau nur angedeutet.</p>
+      <div className={SUB}>Rauschreduzierung</div>
+      {d("noise", "Luminanz", 0, 100, 1, "Rauschen")}
+      {d("colorNoise", "Farbe", 0, 100, 1, "Rauschen")}
+      <p className="mt-1 text-[11px] text-subtle">Schärfen und Entrauschen wirken in voller Größe am stärksten – zum Beurteilen auf 1:1 zoomen.</p>
     </Section>
   );
 }
