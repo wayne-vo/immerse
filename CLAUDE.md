@@ -9,13 +9,16 @@
   „iPhone 15 Pro“).
 - Zoom im Entwickeln: CSS-Transform (`zv` = Faktor zu „Einpassen“ + Verschiebung) auf der Fotobox, Canvas rendert in
   Zweierpotenzen mit (`renderZ`, max. Quellauflösung). Overlays darin rechnen über `getBoundingClientRect` zurück und
-  teilen Strichstärken durch den Zoom. Zwei Finger werden in der Capture-Phase abgefangen; Touch-Punkte beim
+  teilen Strichstärken durch den Zoom. Die Fotobox hat `will-change: transform` und wird daher als Bitmap skaliert:
+  Kreise des Reparieren-Werkzeugs zeichnet `HealOverlay` deshalb per Portal in Bildschirmkoordinaten in `viewRef`
+  (bleiben gestochen scharf), nur die Griffe liegen in der Box. Zwei Finger werden in der Capture-Phase abgefangen; Touch-Punkte beim
   Reparieren erst beim Loslassen setzen, damit ein Pinch sie verwerfen kann.
 - Volle Auflösung: Entwickeln lädt zuerst die Bearbeitungskopie (`PREVIEW_EDGE` 3200, RAW halb), beim Zoomen über
   1:1 oder im Werkzeug Reparieren lädt es `size=full` im Hintergrund nach (`FULL_EDGE` je Layout: Telefon 4096,
   Tablet 6144) und tauscht die Quelle, sobald keine KI-Auswahl offen ist. Doppeltippen/„1:1“ = Pixel des Originals.
 - Bereichsreparatur-Modi (`heal.ts`): remove (Standard, „Entfernen“: Füllung aus dem Ring + nur Feinstruktur der
   Quelle, ganzzahliger Versatz), heal, clone, ai. Bestehende Modi nicht verändern (gespeicherte Rezepte).
+  „Entfernen“ hat den Schalter Normal/KI: KI füllt den Pinselkreis per LaMa (`aiCircle`, ergibt Spot `mode:"ai"`).
 - KI-Retusche (`server/src/ai.ts`, `web/src/lib/ai.ts`): optionaler Container `iopaint/` (Compose-Profil `ai`,
   IOPaint 1.6, LaMa + SAM 2.1 tiny, CPU). Server reicht nur durch (`/api/ai/*`, eine Anfrage zur Zeit). Ergebnis =
   Patch-PNG (sRGB + Alpha-Maske) unter `data/patches/<userId>/`, im Rezept als Spot `mode:"ai"` mit `patch`/`rect`;
