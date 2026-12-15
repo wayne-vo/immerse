@@ -2,13 +2,24 @@
 <html lang="de" class="dark">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
     <title>Immerse</title>
     <meta name="description" content="RAW-Entwicklung für Immich" />
     <meta name="theme-color" content="#0a0d18" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <!-- "default", not "black-translucent": with black-translucent iOS 26/27 switches off the check that lets an
+         opaque bar at the top edge suppress the system blur over the top of installed web apps.
+         iOS reads this tag only when the app is added to the Home Screen. -->
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="Immerse" />
+    <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" href="/icons/favicon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
   </head>
   <body>
+    <!-- Opaque strip at the top edge: stops the iOS blur over the top of the app (see index.css). -->
+    <div id="status-strip" aria-hidden="true"></div>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

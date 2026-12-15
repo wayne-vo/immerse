@@ -72,6 +72,42 @@ html {
   background: var(--bg);
   -webkit-text-size-adjust: 100%;
   -webkit-tap-highlight-color: transparent;
+  /* No double-tap zoom; taps fire without the 300 ms delay. */
+  touch-action: manipulation;
+  overscroll-behavior: none;
+}
+
+/* The app fills the screen; on iOS it starts below the status strip and ends above the home indicator. */
+#root {
+  box-sizing: border-box;
+  padding-top: var(--top-strip, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+}
+
+/* iOS 26/27 paints a progressive blur ("scroll pocket") over the top of the page – in the Home Screen app it
+   reaches far into the header. WebKit leaves it out only while an opaque, fixed, (nearly) full-width element
+   touches the top edge. This strip is that element: it covers the status bar area in the page colour.
+   iOS only (-webkit-touch-callout). Same fix as in Intersphere. */
+#status-strip {
+  display: none;
+}
+@supports (-webkit-touch-callout: none) {
+  #status-strip {
+    display: block;
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    z-index: 45;
+    height: var(--top-strip);
+    pointer-events: none;
+    background: var(--bg);
+  }
+  :root {
+    --top-strip: max(env(safe-area-inset-top), 12px);
+  }
 }
 
 body {

@@ -11,6 +11,7 @@ import { uid } from "./context.js";
 import { db, getSettings, saveSettings, type Settings } from "./db.js";
 import { cacheUsage, developed, type DevelopSize } from "./develop.js";
 import { enqueue, listJobs } from "./finalize.js";
+import { libraryRoutes } from "./library.js";
 import { cleanUrl, immichFetch, immichJson, ImmichError, resolveBase, isRawName, isWebImage, type ImmichAlbum, type ImmichAsset } from "./immich.js";
 
 const app = new Hono();
@@ -27,6 +28,7 @@ app.use("/api/*", async (c, next) => {
 });
 app.use("/api/*", requireAuth);
 authRoutes(app);
+libraryRoutes(app);
 app.use("/api/recipes*", compress());
 app.use("/api/assets/search", compress());
 

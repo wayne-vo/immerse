@@ -8,6 +8,12 @@ zurück nach Immich gelegt. Das RAW wandert danach in den Immich-Papierkorb.
 
 - **Bibliothek**: Fotos aus Immich nach Monat, Album, Favoriten oder „Bearbeitet“, Filter „Nur RAW“,
   Mehrfachauswahl (⌘/Strg-, Shift-Klick, ⌘A)
+- **Ordner für Alben**: Alben in (verschachtelte) Ordner sortieren, per Ziehen oder über das ⋯-Menü.
+  Die Ordner gehören Immerse (je Benutzer), in Immich ändert sich nichts.
+- **Import**: Fotos von Kamera, Speicherkarte oder Festplatte (Dateien, ganzer Ordner oder Ziehen ins
+  Fenster) nach Immich hochladen – wahlweise nur in „Alle Fotos“, in ein vorhandenes oder ein neues Album
+  (auch direkt in einen Ordner). RAW+JPEG-Paare: das JPEG kann weggelassen werden. Duplikate erkennt Immich.
+- **Web-App**: lässt sich auf iPad/iPhone zum Home-Bildschirm hinzufügen (Statusleisten-Fix wie Intersphere)
 - **Entwickeln** (Lightroom-Layout): Weißabgleich, Belichtung, Kontrast, Lichter, Tiefen, Weiß, Schwarz,
   Struktur, Klarheit, Dunst entfernen, Dynamik, Sättigung, Gradationskurve (RGB + Kanäle), HSL für 8
   Farbbereiche, Schärfen, Vignette, Körnung, Freistellen/Drehen/Spiegeln/Ausrichten, Bereichsreparatur

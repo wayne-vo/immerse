@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#4f7bff"/>
+      <stop offset="0.55" stop-color="#7c5cff"/>
+      <stop offset="1" stop-color="#e2559b"/>
+    </linearGradient>
+  </defs>
+  <!-- Full bleed for maskable icons; the glyph stays inside the 80 % safe zone. -->
+  <rect width="64" height="64" fill="url(#g)"/>
+  <circle cx="32" cy="32" r="13" fill="none" stroke="#fff" stroke-width="4"/>
+  <rect x="29.75" y="21.5" width="4.5" height="21" rx="2.25" fill="#fff"/>
+</svg>

@@ -22,3 +22,8 @@
   ohne deviceId/deviceAssetId, Papierkorb `DELETE /api/assets {force:false}`).
 - Testen ohne echtes Immich: kleine Nachbildung der benutzten Endpunkte + Playwright mit
   `--use-angle=swiftshader --enable-unsafe-swiftshader` (WebGL2 mit Float-Rendertargets).
+- Album-Ordner: Tabellen `album_folders`/`album_folder_items` (je Benutzer, nur Immerse). Ordner auflösen
+  verschiebt Inhalt eine Ebene hoch. Import: `POST /api/import` (Rohdaten als Body, eine Datei je Request)
+  streamt nach `data/tmp` und lädt per `fs.openAsBlob` zu Immich hoch.
+- iOS-Web-App: `#status-strip` + `apple-mobile-web-app-status-bar-style=default` (wie Intersphere),
+  `#root` polstert oben `--top-strip` und unten die Safe Area. Kein `<label>` um mehrere Buttons (Field).

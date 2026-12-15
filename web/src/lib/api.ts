@@ -123,3 +123,21 @@ export const thumbUrl = (id: string, edited: number | null) => (edited ? `/api/r
 export function saveRecipe(id: string, recipe: Recipe | null, fileName?: string) {
   return api(`/api/recipes/${id}`, { method: "PUT", json: { recipe, fileName } });
 }
+
+export interface Folder {
+  id: number;
+  parentId: number | null;
+  name: string;
+}
+
+export interface FolderData {
+  folders: Folder[];
+  /** albumId → folderId */
+  albums: Record<string, number>;
+}
+
+export interface ImportResult {
+  id: string;
+  status: "created" | "duplicate" | "replaced";
+  size: number;
+}
