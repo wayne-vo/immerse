@@ -56,9 +56,11 @@ async function credits(key: string): Promise<Credits> {
 // ---- fal.ai ---------------------------------------------------------------------------------------
 const FAL_RUN = (process.env.FAL_RUN_URL ?? "https://fal.run").replace(/\/+$/, "");
 const FAL_API = (process.env.FAL_API_URL ?? "https://api.fal.ai").replace(/\/+$/, "");
-const FAL_MODEL = "fal-ai/flux-pro/v1/fill";
-/** Flux Fill price (USD per started megapixel of the output). */
-const FAL_PER_MP = 0.05;
+/** Removing: Flux Erase (fills from the surroundings, adds nothing); with a wish: Flux Fill (paints the prompt). */
+const FAL_ERASE = "fal-ai/flux-pro/v1/erase";
+const FAL_FILL = "fal-ai/flux-pro/v1/fill";
+/** USD for an image of `mp` megapixels (prices of fal.ai, December 2026). */
+const falPrice = (wish: boolean, mp: number) => (wish ? Math.ceil(mp) * 0.05 : 0.03 + Math.max(0, Math.ceil(mp) - 1) * 0.004);
 
 async function fal(key: string, url: string, init: RequestInit = {}, timeoutMs = 20_000) {
   const res = await fetch(url, {
@@ -117,7 +119,13 @@ export function externalRoutes(app: Hono) {
     if (!a) return c.json({ configured: false, ...base });
     const out = { configured: true, ...base, kind: a.provider, provider: LABEL[a.provider], lastCost: lastCost.get(uid()) ?? null };
     try {
-      if (a.provider === "fal") return c.json({ ...out, balance: await falBalance(a.key) });
+      if (a.provider === "fal") {
+        const balance = await falBalance(a.key).catch((e: { perm?: boolean }) => {
+          if (e.perm) return null; // key without billing read: works, balance unknown
+          throw e;
+        });
+        return c.json({ ...out, balance });
+      }
       return c.json({ ...out, credits: await credits(a.key) });
     } catch (e) {
       return c.json({ ...out, error: (e as Error).message });
@@ -161,27 +169,22 @@ export function externalRoutes(app: Hono) {
     try {
       if (a.provider === "fal") {
         const size = pngSize(b.image);
-        const cost = size ? Math.ceil((size.w * size.h) / 1e6) * FAL_PER_MP : null;
-        const r = (await (
-          await fal(
-            a.key,
-            `${FAL_RUN}/${FAL_MODEL}`,
-            {
-              method: "POST",
-              body: JSON.stringify({
-                prompt: wish
-                  ? `${wish}, matching the lighting, colours, sharpness and grain of the photo`
-                  : "empty background, seamless natural continuation of the surroundings, same lighting and depth of field, photo, no objects",
-                image_url: `data:image/png;base64,${b.image}`,
-                mask_url: `data:image/png;base64,${b.mask}`,
-                output_format: "png",
-                sync_mode: true,
-                safety_tolerance: "5",
-              }),
-            },
-            180_000,
-          )
-        ).json()) as { images?: { url: string; content_type?: string }[] };
+        const cost = size ? falPrice(!!wish, (size.w * size.h) / 1e6) : null;
+        const image_url = `data:image/png;base64,${b.image}`;
+        const mask_url = `data:image/png;base64,${b.mask}`;
+        const body = wish
+          ? {
+              prompt: `${wish}, matching the lighting, colours, sharpness and grain of the photo`,
+              image_url,
+              mask_url,
+              output_format: "png",
+              sync_mode: true,
+              safety_tolerance: "5",
+            }
+          : { image_url, mask_url, dilate_pixels: 0, output_format: "png", sync_mode: true, enable_safety_checker: false };
+        const r = (await (await fal(a.key, `${FAL_RUN}/${wish ? FAL_FILL : FAL_ERASE}`, { method: "POST", body: JSON.stringify(body) }, 180_000)).json()) as {
+          images?: { url: string; content_type?: string }[];
+        };
         const url = r.images?.[0]?.url;
         if (!url) throw new Error("fal.ai: kein Bild in der Antwort");
         const bytes = url.startsWith("data:")

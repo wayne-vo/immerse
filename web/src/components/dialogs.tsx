@@ -427,8 +427,8 @@ function ExternalAiSettings() {
       )}
       {provider(
         "fal",
-        "fal.ai (Flux Fill)",
-        "fal.ai → Dashboard → Keys → Add key (Rechte „API“, fürs Guthaben „Billing“ bzw. Read). Kosten: 5 Cent pro angefangenem Megapixel, Immerse schickt höchstens 2 MP.",
+        "fal.ai (Flux)",
+        "fal.ai → Dashboard → Keys → Add key (fürs Guthaben mit Leserecht für Billing). Entfernen (Flux Erase) kostet etwa 3–4 Cent, mit Wunsch-Text (Flux Fill) bis 10 Cent.",
         ext?.hasFal,
       )}
       {provider(
