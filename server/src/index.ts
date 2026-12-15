@@ -1,0 +1,363 @@
+import fs from "node:fs";
+import path from "node:path";
+import { Readable } from "node:stream";
+import { serve } from "@hono/node-server";
+import { serveStatic } from "@hono/node-server/serve-static";
+import { Hono, type Context } from "hono";
+import { compress } from "hono/compress";
+import { authRoutes, requireAuth } from "./auth.js";
+import { DATA_DIR, PORT, VERSION } from "./config.js";
+import { db, getSettings, saveSettings, type Settings } from "./db.js";
+import { cacheUsage, developed, type DevelopSize } from "./develop.js";
+import { enqueue, listJobs } from "./finalize.js";
+import { immichFetch, immichJson, ImmichError, isRawName, isWebImage, type ImmichAlbum, type ImmichAsset } from "./immich.js";
+
+const app = new Hono();
+
+app.onError((err, c) => {
+  const status = err instanceof ImmichError ? err.status : 500;
+  if (status >= 500) console.error(err);
+  return c.json({ error: err.message }, status as 500);
+});
+
+app.use("/api/*", async (c, next) => {
+  c.header("cache-control", "no-store");
+  await next();
+});
+app.use("/api/*", requireAuth);
+authRoutes(app);
+app.use("/api/recipes*", compress());
+app.use("/api/assets/search", compress());
+
+app.get("/api/health", (c) => c.json({ ok: true, version: VERSION }));
+
+// ---- Settings -------------------------------------------------------------------------
+
+function publicSettings(s: Settings) {
+  const { apiKey, ...rest } = s;
+  return { ...rest, hasApiKey: !!apiKey };
+}
+
+app.get("/api/settings", (c) => c.json(publicSettings(getSettings())));
+
+app.put("/api/settings", async (c) => {
+  const body = (await c.req.json()) as Partial<Settings>;
+  const patch: Partial<Settings> = {};
+  if (typeof body.immichUrl === "string") patch.immichUrl = body.immichUrl.trim().replace(/\/+$/, "").replace(/\/api$/, "");
+  if (typeof body.immichPublicUrl === "string") patch.immichPublicUrl = body.immichPublicUrl.trim().replace(/\/+$/, "");
+  if (typeof body.apiKey === "string" && body.apiKey.trim()) patch.apiKey = body.apiKey.trim();
+  if (typeof body.jpegQuality === "number") patch.jpegQuality = Math.min(100, Math.max(50, Math.round(body.jpegQuality)));
+  if (typeof body.trashOriginal === "boolean") patch.trashOriginal = body.trashOriginal;
+  saveSettings(patch);
+  return c.json(publicSettings(getSettings()));
+});
+
+app.get("/api/status", async (c) => {
+  const s = getSettings();
+  if (!s.immichUrl || !s.apiKey) return c.json({ configured: false });
+  try {
+    const [version, user] = await Promise.all([
+      immichJson<{ major: number; minor: number; patch: number }>("/server/version"),
+      immichJson<{ name: string; email: string }>("/users/me"),
+    ]);
+    return c.json({ configured: true, ok: true, version: `${version.major}.${version.minor}.${version.patch}`, user: user.name || user.email, cache: await cacheUsage() });
+  } catch (e) {
+    return c.json({ configured: true, ok: false, error: (e as Error).message });
+  }
+});
+
+// ---- Library --------------------------------------------------------------------------
+
+app.get("/api/albums", async (c) => {
+  const albums = await immichJson<ImmichAlbum[]>("/albums");
+  albums.sort((a, b) => (b.endDate ?? "").localeCompare(a.endDate ?? ""));
+  return c.json(
+    albums.map((a) => ({ id: a.id, name: a.albumName, count: a.assetCount, cover: a.albumThumbnailAssetId ?? null, end: a.endDate ?? null })),
+  );
+});
+
+app.get("/api/months", async (c) => {
+  const buckets = await immichJson<{ timeBucket: string; count: number }[]>("/timeline/buckets?visibility=timeline");
+  return c.json(buckets.map((b) => ({ month: b.timeBucket.slice(0, 7), count: b.count })));
+});
+
+interface LibAsset {
+  id: string;
+  name: string;
+  raw: boolean;
+  date: string;
+  favorite: boolean;
+  width: number | null;
+  height: number | null;
+  thumbhash: string | null;
+  edited: number | null;
+  rating: number | null;
+}
+
+function toLib(a: ImmichAsset, edited: Map<string, number>): LibAsset {
+  return {
+    id: a.id,
+    name: a.originalFileName,
+    raw: isRawName(a.originalFileName),
+    date: a.localDateTime ?? a.fileCreatedAt,
+    favorite: a.isFavorite,
+    width: a.width ?? a.exifInfo?.exifImageWidth ?? null,
+    height: a.height ?? a.exifInfo?.exifImageHeight ?? null,
+    thumbhash: a.thumbhash ?? null,
+    edited: edited.get(a.id) ?? null,
+    rating: a.exifInfo?.rating ?? null,
+  };
+}
+
+function editedMap(ids: string[]) {
+  const m = new Map<string, number>();
+  if (!ids.length) return m;
+  const rows = db.prepare(`SELECT asset_id, updated_at FROM recipes WHERE asset_id IN (${ids.map(() => "?").join(",")})`).all(...ids) as {
+    asset_id: string;
+    updated_at: number;
+  }[];
+  for (const r of rows) m.set(r.asset_id, r.updated_at);
+  return m;
+}
+
+app.post("/api/assets/search", async (c) => {
+  const q = (await c.req.json()) as { albumId?: string; month?: string; page?: number; edited?: boolean; favorite?: boolean };
+  if (q.edited) {
+    // Everything with a recipe, newest edit first.
+    const rows = db.prepare("SELECT asset_id FROM recipes ORDER BY updated_at DESC LIMIT 1000").all() as { asset_id: string }[];
+    const ids = rows.map((r) => r.asset_id);
+    const assets = (await Promise.all(ids.map((id) => immichJson<ImmichAsset>(`/assets/${id}`).catch(() => null)))).filter(
+      (a): a is ImmichAsset => !!a && !a.isTrashed,
+    );
+    const ed = editedMap(ids);
+    return c.json({ items: assets.map((a) => toLib(a, ed)), nextPage: null, total: assets.length });
+  }
+  const body: Record<string, unknown> = { page: q.page ?? 1, size: 500, type: "IMAGE", withExif: true, order: "desc", visibility: "timeline" };
+  if (q.albumId) {
+    body.albumIds = [q.albumId];
+    delete body.visibility;
+  }
+  if (q.favorite) body.isFavorite = true;
+  if (q.month && /^\d{4}-\d{2}$/.test(q.month)) {
+    const [y, m] = q.month.split("-").map(Number);
+    body.takenAfter = new Date(Date.UTC(y, m - 1, 1)).toISOString();
+    body.takenBefore = new Date(Date.UTC(m === 12 ? y + 1 : y, m === 12 ? 0 : m, 1)).toISOString();
+  }
+  const res = await immichJson<{ assets: { items: ImmichAsset[]; nextPage: string | null; total: number } }>("/search/metadata", {
+    method: "POST",
+    json: body,
+  });
+  const items = res.assets.items.filter((a) => a.type === "IMAGE");
+  const ed = editedMap(items.map((a) => a.id));
+  return c.json({ items: items.map((a) => toLib(a, ed)), nextPage: res.assets.nextPage ? Number(res.assets.nextPage) : null, total: res.assets.total });
+});
+
+app.get("/api/assets/:id/info", async (c) => {
+  const a = await immichJson<ImmichAsset>(`/assets/${c.req.param("id")}`);
+  const e = a.exifInfo ?? {};
+  const s = getSettings();
+  return c.json({
+    ...toLib(a, editedMap([a.id])),
+    camera: [e.make, e.model].filter(Boolean).join(" ") || null,
+    lens: e.lensModel ?? null,
+    fNumber: e.fNumber ?? null,
+    exposureTime: e.exposureTime ?? null,
+    iso: e.iso ?? null,
+    focalLength: e.focalLength ?? null,
+    immichLink: s.immichPublicUrl ? `${s.immichPublicUrl}/photos/${a.id}` : null,
+  });
+});
+
+async function pipeImmich(c: Context, res: Response, cache = "private, max-age=86400") {
+  if (!res.ok || !res.body) return c.json({ error: `Immich ${res.status}` }, res.status === 404 ? 404 : 502);
+  const headers: Record<string, string> = { "content-type": res.headers.get("content-type") ?? "application/octet-stream", "cache-control": cache };
+  const len = res.headers.get("content-length");
+  if (len) headers["content-length"] = len;
+  return new Response(res.body, { status: 200, headers });
+}
+
+app.get("/api/assets/:id/thumb", async (c) => {
+  const size = c.req.query("size") === "preview" ? "preview" : c.req.query("size") === "fullsize" ? "fullsize" : "thumbnail";
+  const res = await immichFetch(`/assets/${c.req.param("id")}/thumbnail?size=${size}`, { headers: { accept: "image/*" } });
+  return pipeImmich(c, res);
+});
+
+/**
+ * Source pixels for the editor.
+ *  RAW: developed by dcraw_emu → 16-bit PPM (linear sRGB). size=half for editing, full for export.
+ *  Other images: the original when the browser can decode it, else Immich's full-size JPEG.
+ */
+app.get("/api/assets/:id/source", async (c) => {
+  const id = c.req.param("id");
+  const size: DevelopSize = c.req.query("size") === "full" ? "full" : "half";
+  const a = await immichJson<ImmichAsset>(`/assets/${id}`);
+  if (isRawName(a.originalFileName)) {
+    const file = await developed(a.id, a.originalFileName, size);
+    const st = fs.statSync(file);
+    return new Response(Readable.toWeb(fs.createReadStream(file)) as ReadableStream, {
+      headers: {
+        "content-type": "image/x-portable-pixmap",
+        "content-length": String(st.size),
+        "x-immerse-kind": "raw",
+        "cache-control": "private, max-age=3600",
+      },
+    });
+  }
+  const res = isWebImage(a.originalFileName)
+    ? await immichFetch(`/assets/${id}/original`, { headers: { accept: "*/*" } })
+    : await immichFetch(`/assets/${id}/thumbnail?size=fullsize`, { headers: { accept: "image/*" } });
+  const out = await pipeImmich(c, res, "private, max-age=3600");
+  out.headers.set("x-immerse-kind", "image");
+  return out;
+});
+
+// ---- Recipes --------------------------------------------------------------------------
+
+const GROUPS = ["wb", "basic", "curve", "hsl", "detail", "effects", "geo", "spots"] as const;
+
+function readRecipe(id: string): Record<string, unknown> | null {
+  const row = db.prepare("SELECT recipe FROM recipes WHERE asset_id = ?").get(id) as { recipe: string } | undefined;
+  return row ? (JSON.parse(row.recipe) as Record<string, unknown>) : null;
+}
+
+function writeRecipe(id: string, recipe: Record<string, unknown> | null, fileName?: string) {
+  if (!recipe || !Object.keys(recipe).some((k) => (GROUPS as readonly string[]).includes(k))) {
+    db.prepare("DELETE FROM recipes WHERE asset_id = ?").run(id);
+    return;
+  }
+  db.prepare(
+    `INSERT INTO recipes (asset_id, recipe, file_name, updated_at) VALUES (?, ?, ?, ?)
+     ON CONFLICT(asset_id) DO UPDATE SET recipe = excluded.recipe, file_name = COALESCE(excluded.file_name, recipes.file_name), updated_at = excluded.updated_at`,
+  ).run(id, JSON.stringify(recipe), fileName ?? null, Date.now());
+}
+
+app.post("/api/recipes/query", async (c) => {
+  const { ids } = (await c.req.json()) as { ids: string[] };
+  const out: Record<string, unknown> = {};
+  for (const id of (ids ?? []).slice(0, 2000)) {
+    const r = readRecipe(id);
+    if (r) out[id] = r;
+  }
+  return c.json(out);
+});
+
+app.get("/api/recipes/:id", (c) => c.json({ recipe: readRecipe(c.req.param("id")) }));
+
+/** Small JPEG of the edited look, rendered by the browser, shown in the library grid. */
+const THUMB_DIR = path.join(DATA_DIR, "thumbs");
+fs.mkdirSync(THUMB_DIR, { recursive: true });
+const thumbFile = (id: string) => {
+  if (!/^[0-9a-f-]{36}$/i.test(id)) throw new ImmichError("Ungültige Asset-ID", 400);
+  return path.join(THUMB_DIR, `${id.toLowerCase()}.jpg`);
+};
+
+app.put("/api/recipes/:id/thumb", async (c) => {
+  const buf = new Uint8Array(await c.req.arrayBuffer());
+  if (buf.length > 2_000_000 || buf[0] !== 0xff) return c.json({ error: "Ungültiges Vorschaubild" }, 400);
+  fs.writeFileSync(thumbFile(c.req.param("id")), buf);
+  return c.json({ ok: true });
+});
+
+app.get("/api/recipes/:id/thumb", (c) => {
+  const f = thumbFile(c.req.param("id"));
+  if (!fs.existsSync(f)) return c.json({ error: "Kein Vorschaubild" }, 404);
+  return new Response(fs.readFileSync(f), { headers: { "content-type": "image/jpeg", "cache-control": "no-cache" } });
+});
+
+app.put("/api/recipes/:id", async (c) => {
+  const { recipe, fileName } = (await c.req.json()) as { recipe: Record<string, unknown> | null; fileName?: string };
+  writeRecipe(c.req.param("id"), recipe, fileName);
+  return c.json({ ok: true });
+});
+
+/** Copies the chosen groups of a recipe onto many photos (sync / paste / preset). */
+app.post("/api/recipes/apply", async (c) => {
+  const { ids, recipe, groups } = (await c.req.json()) as { ids: string[]; recipe: Record<string, unknown>; groups: string[] };
+  const gs = (groups ?? []).filter((g) => (GROUPS as readonly string[]).includes(g));
+  db.exec("BEGIN");
+  try {
+    for (const id of ids) {
+      const cur = readRecipe(id) ?? {};
+      for (const g of gs) {
+        if (recipe[g] === undefined || recipe[g] === null) delete cur[g];
+        else cur[g] = recipe[g];
+      }
+      writeRecipe(id, cur);
+    }
+    db.exec("COMMIT");
+  } catch (e) {
+    db.exec("ROLLBACK");
+    throw e;
+  }
+  return c.json({ ok: true, count: ids.length });
+});
+
+app.post("/api/recipes/reset", async (c) => {
+  const { ids } = (await c.req.json()) as { ids: string[] };
+  for (const id of ids) {
+    db.prepare("DELETE FROM recipes WHERE asset_id = ?").run(id);
+    fs.rmSync(thumbFile(id), { force: true });
+  }
+  return c.json({ ok: true });
+});
+
+// ---- Presets --------------------------------------------------------------------------
+
+app.get("/api/presets", (c) => {
+  const rows = db.prepare("SELECT id, name, recipe FROM presets ORDER BY name COLLATE NOCASE").all() as { id: number; name: string; recipe: string }[];
+  return c.json(rows.map((r) => ({ id: r.id, name: r.name, recipe: JSON.parse(r.recipe) })));
+});
+
+app.post("/api/presets", async (c) => {
+  const { name, recipe } = (await c.req.json()) as { name: string; recipe: unknown };
+  if (!name?.trim()) return c.json({ error: "Name fehlt" }, 400);
+  const r = db.prepare("INSERT INTO presets (name, recipe, created_at) VALUES (?, ?, ?)").run(name.trim(), JSON.stringify(recipe), Date.now());
+  return c.json({ id: Number(r.lastInsertRowid) });
+});
+
+app.put("/api/presets/:id", async (c) => {
+  const { name, recipe } = (await c.req.json()) as { name?: string; recipe?: unknown };
+  if (name?.trim()) db.prepare("UPDATE presets SET name = ? WHERE id = ?").run(name.trim(), Number(c.req.param("id")));
+  if (recipe) db.prepare("UPDATE presets SET recipe = ? WHERE id = ?").run(JSON.stringify(recipe), Number(c.req.param("id")));
+  return c.json({ ok: true });
+});
+
+app.delete("/api/presets/:id", (c) => {
+  db.prepare("DELETE FROM presets WHERE id = ?").run(Number(c.req.param("id")));
+  return c.json({ ok: true });
+});
+
+// ---- Finalize -------------------------------------------------------------------------
+
+app.post("/api/finalize/:id", async (c) => {
+  const id = c.req.param("id");
+  const fileName = c.req.query("name") ?? "";
+  const buf = new Uint8Array(await c.req.arrayBuffer());
+  if (buf.length < 1000 || buf[0] !== 0xff || buf[1] !== 0xd8) return c.json({ error: "Kein JPEG" }, 400);
+  const recipe = JSON.stringify(readRecipe(id) ?? {});
+  const job = await enqueue(id, buf, fileName, recipe);
+  return c.json(job);
+});
+
+app.get("/api/finalize/jobs", (c) => c.json(listJobs()));
+
+app.get("/api/finalized", (c) => {
+  const rows = db.prepare("SELECT asset_id, new_asset_id, file_name, trashed, finalized_at FROM finalized ORDER BY finalized_at DESC LIMIT 500").all();
+  return c.json(rows);
+});
+
+// ---- Web app --------------------------------------------------------------------------
+
+const WEB_DIR = path.resolve(import.meta.dirname, "../../web/dist");
+app.use("/assets/*", async (c, next) => {
+  await next();
+  c.header("cache-control", "public, max-age=31536000, immutable");
+});
+app.use("/*", serveStatic({ root: path.relative(process.cwd(), WEB_DIR) }));
+app.get("*", (c) => {
+  const index = path.join(WEB_DIR, "index.html");
+  if (!fs.existsSync(index)) return c.text("Web-App nicht gebaut", 404);
+  return c.html(fs.readFileSync(index, "utf8"));
+});
+
+serve({ fetch: app.fetch, port: PORT }, (info) => console.log(`Immerse ${VERSION} läuft auf Port ${info.port}`));

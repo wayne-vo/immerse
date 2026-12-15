@@ -1,0 +1,105 @@
+import type { Recipe } from "./engine/recipe";
+
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    public status: number,
+    public auth = false,
+  ) {
+    super(message);
+  }
+}
+
+export async function api<T = unknown>(path: string, init: RequestInit & { json?: unknown } = {}): Promise<T> {
+  const { json, ...rest } = init;
+  const headers = new Headers(rest.headers);
+  if (json !== undefined) headers.set("content-type", "application/json");
+  const res = await fetch(path, { ...rest, headers, body: json !== undefined ? JSON.stringify(json) : rest.body, credentials: "same-origin" });
+  if (!res.ok) {
+    let msg = `Fehler ${res.status}`;
+    let auth = false;
+    try {
+      const b = (await res.json()) as { error?: string; auth?: boolean };
+      if (b.error) msg = b.error;
+      auth = !!b.auth;
+    } catch {
+      /* not json */
+    }
+    if (auth) window.dispatchEvent(new Event("immerse:logout"));
+    throw new ApiError(msg, res.status, auth);
+  }
+  if (res.status === 204) return undefined as T;
+  return (await res.json()) as T;
+}
+
+export interface LibAsset {
+  id: string;
+  name: string;
+  raw: boolean;
+  date: string;
+  favorite: boolean;
+  width: number | null;
+  height: number | null;
+  thumbhash: string | null;
+  edited: number | null;
+  rating: number | null;
+}
+
+export interface AssetInfo extends LibAsset {
+  camera: string | null;
+  lens: string | null;
+  fNumber: number | null;
+  exposureTime: string | null;
+  iso: number | null;
+  focalLength: number | null;
+  immichLink: string | null;
+}
+
+export interface Album {
+  id: string;
+  name: string;
+  count: number;
+  cover: string | null;
+  end: string | null;
+}
+
+export interface Preset {
+  id: number;
+  name: string;
+  recipe: Recipe;
+}
+
+export interface Settings {
+  immichUrl: string;
+  immichPublicUrl: string;
+  hasApiKey: boolean;
+  jpegQuality: number;
+  trashOriginal: boolean;
+}
+
+export interface Status {
+  configured: boolean;
+  ok?: boolean;
+  version?: string;
+  user?: string;
+  error?: string;
+  cache?: { bytes: number; limit: number };
+}
+
+export interface Job {
+  id: number;
+  assetId: string;
+  fileName: string;
+  state: "queued" | "running" | "done" | "error";
+  step: string;
+  error?: string;
+  newAssetId?: string;
+}
+
+export type Scope = { kind: "all" } | { kind: "month"; month: string } | { kind: "album"; id: string; name: string } | { kind: "edited" } | { kind: "favorites" };
+
+export const thumbUrl = (id: string, edited: number | null) => (edited ? `/api/recipes/${id}/thumb?v=${edited}` : `/api/assets/${id}/thumb`);
+
+export function saveRecipe(id: string, recipe: Recipe | null, fileName?: string) {
+  return api(`/api/recipes/${id}`, { method: "PUT", json: { recipe, fileName } });
+}
