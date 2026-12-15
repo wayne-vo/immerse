@@ -631,7 +631,7 @@ export function Develop() {
     const mask = strokeMask(aiSel.strokes, aiSel.sam, W, H);
     setAiBusy("KI entfernt …");
     try {
-      const spot = await removeArea(spotData(), W, H, mask);
+      const spot = await removeArea(spotData(), W, H, mask, { mat: !!ai?.models?.includes("mat") });
       if (!spot) return;
       const p = await loadPatch(spot.patch!);
       setPatches((old) => new Map(old).set(spot.patch!, p));

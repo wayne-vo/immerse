@@ -1,5 +1,5 @@
 /**
- * AI retouching through an optional IOPaint container (LaMa for removing, SAM 2 for selecting objects).
+ * AI retouching through an optional IOPaint container (LaMa/MAT for removing, SAM 2 for selecting objects).
  * The browser sends a crop of the photo plus a mask; the result is stored as a "patch" PNG per user and
  * referenced from the recipe (spot with mode "ai"), so preview and export composite the same pixels.
  *
@@ -35,6 +35,21 @@ async function iopaint(pathname: string, body: unknown, timeoutMs: number): Prom
   return res;
 }
 
+/** Models the app uses: LaMa for thin areas at full resolution, MAT for large areas (at most 512 px). */
+const MODELS = ["lama", "mat"];
+let current = "";
+/** Switches IOPaint's model if needed (it holds one at a time); call inside serial(). */
+async function useModel(name: string) {
+  if (!current) {
+    const m = (await fetch(`${IOPAINT}/api/v1/model`, { signal: AbortSignal.timeout(5000) }).then((r) => r.json())) as { name?: string };
+    current = m.name ?? "";
+  }
+  if (current === name) return;
+  current = "";
+  await iopaint("/api/v1/model", { name }, 120_000);
+  current = name;
+}
+
 const patchFile = (id: string) => {
   if (!/^[0-9a-f]{32}$/.test(id)) throw new Error("Ungültige Patch-ID");
   const dir = path.join(PATCH_DIR, String(uid()));
@@ -50,11 +65,16 @@ export function aiRoutes(app: Hono) {
     try {
       const res = await fetch(`${IOPAINT}/api/v1/server-config`, { signal: AbortSignal.timeout(4000) });
       if (!res.ok) return c.json({ available: false, reason: `IOPaint antwortet ${res.status}` });
-      const cfg = (await res.json()) as { plugins?: { name: string }[]; modelInfos?: unknown };
+      const cfg = (await res.json()) as { plugins?: { name: string }[]; modelInfos?: { name: string }[] };
       const model = await fetch(`${IOPAINT}/api/v1/model`, { signal: AbortSignal.timeout(4000) })
         .then((r) => r.json() as Promise<{ name?: string }>)
         .catch(() => ({ name: undefined }));
-      return c.json({ available: true, model: model.name ?? null, segment: !!cfg.plugins?.some((p) => p.name === "InteractiveSeg") });
+      return c.json({
+        available: true,
+        model: model.name ?? null,
+        models: (cfg.modelInfos ?? []).map((m) => m.name).filter((n) => MODELS.includes(n)),
+        segment: !!cfg.plugins?.some((p) => p.name === "InteractiveSeg"),
+      });
     } catch (e) {
       return c.json({ available: false, reason: `IOPaint nicht erreichbar (${(e as Error).message})` });
     }
@@ -63,12 +83,17 @@ export function aiRoutes(app: Hono) {
   /** { image, mask } as base64 PNG/JPEG → PNG of the filled crop. */
   app.post("/api/ai/inpaint", async (c) => {
     if (!IOPAINT) return c.json({ error: "IOPaint ist nicht eingerichtet" }, 503);
-    const { image, mask } = (await c.req.json()) as { image: string; mask: string };
+    const { image, mask, model } = (await c.req.json()) as { image: string; mask: string; model?: string };
     if (typeof image !== "string" || typeof mask !== "string" || image.length + mask.length > MAX_B64) return c.json({ error: "Ungültige Anfrage" }, 400);
-    const res = await serial(() =>
+    const name = model && MODELS.includes(model) ? model : "lama";
+    const res = await serial(async () => {
+      await useModel(name);
       // "Resize": large areas are filled at max. 1280 px (fast on a CPU) and scaled back; pixels outside the mask stay untouched
-      iopaint("/api/v1/inpaint", { image, mask, hd_strategy: "Resize", hd_strategy_resize_limit: 1280 }, 180_000),
-    );
+      return iopaint("/api/v1/inpaint", { image, mask, hd_strategy: "Resize", hd_strategy_resize_limit: 1280 }, 180_000);
+    }).catch((e) => {
+      current = "";
+      throw e;
+    });
     return new Response(await res.arrayBuffer(), { headers: { "content-type": res.headers.get("content-type") ?? "image/png" } });
   });
 
