@@ -160,6 +160,7 @@ export async function removeArea(data: Float32Array, w: number, h: number, mask:
     const ch = cy1 - cy0;
     const img = new ImageData(cw, ch);
     const hole = new Uint8Array(cw * ch);
+    const known = new Uint8Array(cw * ch);
     const maskImg = new ImageData(cw, ch);
     for (let y = 0; y < ch; y++) {
       for (let x = 0; x < cw; x++) {
@@ -167,6 +168,7 @@ export async function removeArea(data: Float32Array, w: number, h: number, mask:
         const o = y * cw + x;
         img.data.set(work.data.subarray(i * 4, i * 4 + 4), o * 4);
         hole[o] = todo[i];
+        known[o] = grown[i] ? 0 : 1;
         const v = todo[i] ? 255 : 0;
         maskImg.data[o * 4] = maskImg.data[o * 4 + 1] = maskImg.data[o * 4 + 2] = v;
         maskImg.data[o * 4 + 3] = 255;
@@ -191,9 +193,13 @@ export async function removeArea(data: Float32Array, w: number, h: number, mask:
     if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? `Entfernen fehlgeschlagen (${res.status})`);
     const out = await pixelsOf(await res.blob(), cw, ch);
     if (s < 0.9) {
-      // scaled up, LaMa's own blocky texture would show as large "pixels": soften it, then add grain
-      if (s < 0.6) soften(out, hole, cw, ch, Math.round(0.6 / s));
-      addGrain(img, out, hole, cw, ch, Math.max(4, grow * 3));
+      // Scaled up, the fill only has coarse structure (and LaMa's blocky texture). Keep its low frequencies and
+      // take the fine detail (leaves, grain) from matching places around the hole; grain only where none fits.
+      const r = Math.max(2, Math.round(1 / s));
+      if (!transferDetail(img, out, hole, known, cw, ch, r)) {
+        if (s < 0.6) soften(out, hole, cw, ch, Math.round(0.6 / s));
+        addGrain(img, out, hole, cw, ch, Math.max(4, grow * 3));
+      }
     }
     for (let y = Math.max(keep[1], cy0); y < Math.min(keep[3], cy1); y++) {
       for (let x = Math.max(keep[0], cx0); x < Math.min(keep[2], cx1); x++) {
@@ -395,6 +401,166 @@ function addGrain(orig: ImageData, out: ImageData, mask: Uint8Array, w: number, 
       out.data[i * 4 + c] = Math.min(255, Math.max(0, Math.round(out.data[i * 4 + c] + n)));
     }
   }
+}
+
+/**
+ * Replaces the fine detail of the fill with detail from the surroundings: the fill is split into overlapping
+ * blocks; for each, the known block (fully outside the grown mask) whose low-pass looks most alike, preferring
+ * near ones, gives its high-pass (image minus low-pass of radius r). Returns false if there is too little
+ * known area to take detail from.
+ */
+function transferDetail(img: ImageData, out: ImageData, hole: Uint8Array, known: Uint8Array, w: number, h: number, r: number) {
+  const n = w * h;
+  const B = Math.max(16, r * 6);
+  const step = B >> 1;
+  const lowOf = (src: ImageData) => {
+    const f = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) for (let c = 0; c < 3; c++) f[i * 3 + c] = src.data[i * 4 + c];
+    return boxBlur3(f, w, h, r);
+  };
+  const lowImg = lowOf(img);
+  const lowOut = lowOf(out);
+  // integral of "unknown" to test blocks quickly
+  const S = new Int32Array((w + 1) * (h + 1));
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++)
+      S[(y + 1) * (w + 1) + x + 1] = (known[y * w + x] ? 0 : 1) + S[y * (w + 1) + x + 1] + S[(y + 1) * (w + 1) + x] - S[y * (w + 1) + x];
+  const unknownIn = (x: number, y: number) => S[(y + B) * (w + 1) + x + B] - S[y * (w + 1) + x + B] - S[(y + B) * (w + 1) + x] + S[y * (w + 1) + x];
+  const G = 4; // descriptor: 4×4 low-pass samples × 3 channels
+  const desc = (low: Float32Array, x: number, y: number, d: Float32Array) => {
+    let k = 0;
+    for (let gy = 0; gy < G; gy++)
+      for (let gx = 0; gx < G; gx++) {
+        const i = ((y + Math.round(((gy + 0.5) * B) / G)) * w + x + Math.round(((gx + 0.5) * B) / G)) * 3;
+        d[k++] = low[i];
+        d[k++] = low[i + 1];
+        d[k++] = low[i + 2];
+      }
+  };
+  const D = G * G * 3;
+  // candidates: known blocks; near the hole first, at most MAXC
+  const cand: { x: number; y: number }[] = [];
+  const cstep = Math.max(4, Math.round(B / 3));
+  for (let y = 0; y + B <= h; y += cstep) for (let x = 0; x + B <= w; x += cstep) if (!unknownIn(x, y)) cand.push({ x, y });
+  if (cand.length < 8) return false;
+  let hx = 0;
+  let hy = 0;
+  let hn = 0;
+  for (let y = 0; y < h; y += 4) for (let x = 0; x < w; x += 4) if (hole[y * w + x]) ((hx += x), (hy += y), hn++);
+  if (!hn) return false;
+  hx /= hn;
+  hy /= hn;
+  const MAXC = 2500;
+  if (cand.length > MAXC) {
+    cand.sort((a, b) => (a.x - hx) ** 2 + (a.y - hy) ** 2 - ((b.x - hx) ** 2 + (b.y - hy) ** 2));
+    cand.length = MAXC;
+  }
+  const cd = new Float32Array(cand.length * D);
+  const tmp = new Float32Array(D);
+  cand.forEach((c, j) => (desc(lowImg, c.x, c.y, tmp), cd.set(tmp, j * D)));
+  // distance penalty: one context-size away costs like ~6 levels difference per sample
+  const reach = Math.max(w, h) / 2;
+  const lambda = (36 * D) / (reach * reach);
+
+  const used = new Uint16Array(cand.length);
+  const reuse = 25 * D;
+  const acc = new Float32Array(n * 3);
+  const wsum = new Float32Array(n);
+  const win = new Float32Array(B);
+  for (let i = 0; i < B; i++) win[i] = 0.5 - 0.5 * Math.cos((2 * Math.PI * (i + 0.5)) / B);
+  // chosen source per block, so neighbours can continue it (larger coherent copies look natural, single
+  // blocks from all over look like a repeating pattern)
+  const chosen = new Map<number, { x: number; y: number }>();
+  const tmp2 = new Float32Array(D);
+  const ssd = (a: Float32Array, b: Float32Array) => {
+    let c = 0;
+    for (let k = 0; k < D; k++) c += (a[k] - b[k]) ** 2;
+    return c;
+  };
+  for (let y = -step, gy = 0; y < h; y += step, gy++) {
+    for (let x = -step, gx = 0; x < w; x += step, gx++) {
+      const bx = Math.min(w - B, Math.max(0, x));
+      const by = Math.min(h - B, Math.max(0, y));
+      // only blocks that touch the hole
+      let touches = false;
+      for (let yy = by; yy < by + B && !touches; yy += 2) for (let xx = bx; xx < bx + B; xx += 2) if (hole[yy * w + xx]) ((touches = true), (xx = bx + B));
+      if (!touches) continue;
+      desc(lowOut, bx, by, tmp);
+      let best = -1;
+      let bestCost = Infinity;
+      for (let j = 0; j < cand.length; j++) {
+        // reused sources would show as a repeating pattern
+        let c = lambda * ((cand[j].x - bx) ** 2 + (cand[j].y - by) ** 2) + used[j] * reuse;
+        if (c >= bestCost) continue;
+        const o = j * D;
+        for (let k = 0; k < D && c < bestCost; k++) c += (cd[o + k] - tmp[k]) ** 2;
+        if (c < bestCost) ((bestCost = c), (best = j));
+      }
+      let src = cand[best];
+      // continuing the left or upper neighbour's source is preferred
+      for (const [nx, ny, ox, oy] of [
+        [gx - 1, gy, bx - Math.min(w - B, Math.max(0, x - step)), 0],
+        [gx, gy - 1, 0, by - Math.min(h - B, Math.max(0, y - step))],
+      ]) {
+        const nb = chosen.get(ny * 100000 + nx);
+        if (!nb) continue;
+        const cx = nb.x + ox;
+        const cy = nb.y + oy;
+        if (cx < 0 || cy < 0 || cx + B > w || cy + B > h || unknownIn(cx, cy)) continue;
+        desc(lowImg, cx, cy, tmp2);
+        const c = (ssd(tmp2, tmp) + lambda * ((cx - bx) ** 2 + (cy - by) ** 2)) * 0.6;
+        if (c < bestCost) ((bestCost = c), (src = { x: cx, y: cy }), (best = -1));
+      }
+      if (best >= 0) used[best]++;
+      chosen.set(gy * 100000 + gx, src);
+      const { x: sx, y: sy } = src;
+      for (let yy = 0; yy < B; yy++) {
+        for (let xx = 0; xx < B; xx++) {
+          const t = (by + yy) * w + bx + xx;
+          if (!hole[t]) continue;
+          const wt = win[yy] * win[xx] + 1e-4;
+          const si = (sy + yy) * w + sx + xx;
+          for (let c = 0; c < 3; c++) acc[t * 3 + c] += wt * (img.data[si * 4 + c] - lowImg[si * 3 + c]);
+          wsum[t] += wt;
+        }
+      }
+    }
+  }
+  for (let i = 0; i < n; i++) {
+    if (!hole[i] || !wsum[i]) continue;
+    for (let c = 0; c < 3; c++) out.data[i * 4 + c] = Math.round(lowOut[i * 3 + c] + acc[i * 3 + c] / wsum[i]);
+  }
+  return true;
+}
+
+/** Box blur (3 passes ≈ gaussian) of interleaved RGB floats. */
+function boxBlur3(src: Float32Array, w: number, h: number, r: number) {
+  let a = new Float32Array(src);
+  let b = new Float32Array(src.length);
+  const k = 2 * r + 1;
+  for (let pass = 0; pass < 3; pass++) {
+    for (let y = 0; y < h; y++)
+      for (let c = 0; c < 3; c++) {
+        let sum = 0;
+        for (let x = -r; x <= r; x++) sum += a[(y * w + Math.min(w - 1, Math.max(0, x))) * 3 + c];
+        for (let x = 0; x < w; x++) {
+          b[(y * w + x) * 3 + c] = sum / k;
+          sum += a[(y * w + Math.min(w - 1, x + r + 1)) * 3 + c] - a[(y * w + Math.max(0, x - r)) * 3 + c];
+        }
+      }
+    [a, b] = [b, a];
+    for (let x = 0; x < w; x++)
+      for (let c = 0; c < 3; c++) {
+        let sum = 0;
+        for (let y = -r; y <= r; y++) sum += a[(Math.min(h - 1, Math.max(0, y)) * w + x) * 3 + c];
+        for (let y = 0; y < h; y++) {
+          b[(y * w + x) * 3 + c] = sum / k;
+          sum += a[(Math.min(h - 1, y + r + 1) * w + x) * 3 + c] - a[(Math.max(0, y - r) * w + x) * 3 + c];
+        }
+      }
+    [a, b] = [b, a];
+  }
+  return a;
 }
 
 /** Box blur (2 passes) of the RGB of `img`, written back only where `mask` is set. */
