@@ -11,6 +11,8 @@ export interface Source {
   h: number;
   /** Linear RGB, 3 floats per pixel, row by row. */
   data: Float32Array;
+  /** Smaller than the original (half-size RAW development or scaled down): a full-size load has more detail. */
+  reduced?: boolean;
 }
 
 export type SourceSize = "half" | "full";
@@ -103,7 +105,7 @@ export async function loadSource(id: string, size: SourceSize, maxEdge: number, 
     if (max > 255) for (let i = 0; i < n; i++) out[i] = dv.getUint16(i * 2, false) * inv;
     else for (let i = 0; i < n; i++) out[i] = SRGB_TO_LINEAR[dv.getUint8(i)];
     const d = downscale(out, w, h, maxEdge);
-    return { id, kind, ...d };
+    return { id, kind, ...d, reduced: size === "half" || d.w < w };
   }
 
   const bmp = await createImageBitmap(new Blob([buf]), { imageOrientation: "from-image" });
@@ -122,7 +124,7 @@ export async function loadSource(id: string, size: SourceSize, maxEdge: number, 
     data[j + 1] = SRGB_TO_LINEAR[px[i + 1]];
     data[j + 2] = SRGB_TO_LINEAR[px[i + 2]];
   }
-  return { id, kind, w, h, data };
+  return { id, kind, w, h, data, reduced: s < 1 };
 }
 
 async function readWithProgress(res: Response, onProgress?: (p: number) => void): Promise<ArrayBuffer> {
