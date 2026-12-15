@@ -1,8 +1,10 @@
-# Immerse – docker compose stack (CT 184 „immerse“, /opt/stacks/immerse)
+# Immerse – docker compose stack
 #
-# Built on the container itself by the auto-deploy timer (immerse-deploy.timer).
-# Immich address and API key are entered in the app under Einstellungen, not here.
-# Data (recipes, presets, RAW cache) lives in ./data next to this file.
+# Start:     docker compose up -d --build
+# Update:    git pull && docker compose up -d --build
+#
+# Everything else (admin account, Immich address, API key, users) is set up in the app.
+# Data (users, recipes, presets, RAW cache) lives in ./data next to this file.
 
 services:
   immerse:

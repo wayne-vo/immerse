@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2, Settings as SettingsIcon } from "lucide-react";
-import { api, type Status } from "./lib/api";
+import { api, type AuthState, type Status } from "./lib/api";
 import { setState, useApp } from "./lib/store";
 import { useScopeAssets } from "./lib/assets";
 import { JobsPanel, SettingsDialog } from "./components/dialogs";
@@ -14,7 +14,7 @@ export function App() {
   const qc = useQueryClient();
   const auth = useQuery({
     queryKey: ["auth"],
-    queryFn: () => api<{ setup: boolean; canSetup: boolean; loggedIn: boolean }>("/api/auth/state"),
+    queryFn: () => api<AuthState>("/api/auth/state"),
     staleTime: Infinity,
   });
   useEffect(() => {
@@ -33,7 +33,6 @@ export function App() {
     return (
       <Login
         setup={!!auth.data?.setup}
-        canSetup={!!auth.data?.canSetup}
         onDone={() => {
           void qc.invalidateQueries();
         }}

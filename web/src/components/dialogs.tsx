@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, CheckCircle2, CircleAlert, Loader2, Server } from "lucide-react";
-import { api, type Job, type LibAsset, type Settings, type Status } from "../lib/api";
+import { api, type AuthState, type Job, type LibAsset, type Settings, type Status, type User, type UserListItem } from "../lib/api";
 import { clearFinished, finalize, useFinalQueue } from "../lib/actions";
 import { GROUPS, GROUP_LABEL, LOCAL_GROUPS, type Group } from "../lib/engine/recipe";
 import { Button, Checkbox, cn, Field, Input, Modal, Toggle, toast } from "./ui";
@@ -175,29 +175,67 @@ export function JobsPanel() {
   );
 }
 
+type Tab = "immich" | "account" | "users";
+
 export function SettingsDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const { data: auth } = useQuery({ queryKey: ["auth"], queryFn: () => api<AuthState>("/api/auth/state"), staleTime: Infinity });
+  const [tab, setTab] = useState<Tab>("immich");
+  const isAdmin = !!auth?.user?.isAdmin;
+  const tabs: [Tab, string][] = [
+    ["immich", "Immich"],
+    ["account", "Konto"],
+    ...(isAdmin ? ([["users", "Benutzer"]] as [Tab, string][]) : []),
+  ];
+  return (
+    <Modal open={open} onClose={onClose} title="Einstellungen" wide>
+      <div className="mb-4 flex gap-1 rounded-xl bg-surface-2/70 p-1">
+        {tabs.map(([id, label]) => (
+          <button
+            key={id}
+            onClick={() => setTab(id)}
+            className={cn(
+              "flex-1 rounded-lg px-3 py-1 text-[13px] font-semibold transition",
+              tab === id ? "bg-surface-3 text-fg shadow-card" : "text-muted hover:text-fg",
+            )}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      {tab === "immich" && <ImmichSettings open={open} />}
+      {tab === "account" && <AccountSettings user={auth?.user ?? null} />}
+      {tab === "users" && isAdmin && <UserAdmin me={auth?.user?.id ?? 0} />}
+    </Modal>
+  );
+}
+
+const H3 = ({ children, first }: { children: React.ReactNode; first?: boolean }) => (
+  <h3 className={cn("text-[12px] font-semibold tracking-wide text-subtle uppercase", !first && "pt-2")}>{children}</h3>
+);
+
+function ImmichSettings({ open }: { open: boolean }) {
   const qc = useQueryClient();
   const { data: settings } = useQuery({ queryKey: ["settings"], queryFn: () => api<Settings>("/api/settings"), enabled: open });
   const { data: status, refetch, isFetching } = useQuery({ queryKey: ["status"], queryFn: () => api<Status>("/api/status"), enabled: open });
-  const [form, setForm] = useState({ immichUrl: "", immichPublicUrl: "", apiKey: "", jpegQuality: 92, trashOriginal: true });
-  const [pw, setPw] = useState({ current: "", next: "" });
+  const [form, setForm] = useState({ immichUrl: "", immichLocalUrl: "", apiKey: "", jpegQuality: 92, trashOriginal: true });
   const [saving, setSaving] = useState(false);
   useEffect(() => {
     if (settings)
       setForm({
         immichUrl: settings.immichUrl,
-        immichPublicUrl: settings.immichPublicUrl,
+        immichLocalUrl: settings.immichLocalUrl,
         apiKey: "",
         jpegQuality: settings.jpegQuality,
         trashOriginal: settings.trashOriginal,
       });
   }, [settings]);
-  const save = async () => {
+  const save = async (extra: Record<string, unknown> = {}) => {
     setSaving(true);
     try {
-      await api("/api/settings", { method: "PUT", json: form });
+      await api("/api/settings", { method: "PUT", json: { ...form, ...extra } });
       await qc.invalidateQueries();
       await refetch();
+      setForm((f) => ({ ...f, apiKey: "" }));
       toast("Gespeichert", "success");
     } catch (e) {
       toast((e as Error).message, "error");
@@ -205,103 +243,199 @@ export function SettingsDialog({ open, onClose }: { open: boolean; onClose: () =
       setSaving(false);
     }
   };
+  const canSave = !!form.immichUrl.trim() && (!!form.apiKey.trim() || !!settings?.hasApiKey);
+  return (
+    <div className="space-y-4">
+      <H3 first>Immich verbinden</H3>
+      <Field label="Immich-Adresse" hint="Die Adresse, unter der du Immich im Browser öffnest, z. B. https://fotos.example.com">
+        <Input value={form.immichUrl} onChange={(e) => setForm({ ...form, immichUrl: e.target.value })} placeholder="https://fotos.example.com" />
+      </Field>
+      <Field
+        label="Lokale Adresse (optional)"
+        hint="Wenn Immerse und Immich im selben Netz laufen, z. B. http://192.168.1.20:2283. Immerse nimmt dann diese Adresse und sonst die öffentliche."
+      >
+        <Input value={form.immichLocalUrl} onChange={(e) => setForm({ ...form, immichLocalUrl: e.target.value })} placeholder="http://192.168.1.20:2283" />
+      </Field>
+      <Field label="API-Schlüssel" hint="In Immich: Kontoeinstellungen → API-Schlüssel → Neuer API-Schlüssel, Berechtigung „Alle“.">
+        <Input
+          type="password"
+          autoComplete="off"
+          value={form.apiKey}
+          onChange={(e) => setForm({ ...form, apiKey: e.target.value })}
+          placeholder={settings?.hasApiKey ? "•••••••• (gespeichert, leer lassen zum Behalten)" : "Schlüssel einfügen"}
+        />
+      </Field>
+      <div className={cn("flex items-center gap-2 rounded-xl px-3 py-2 text-[12px]", status?.ok ? "bg-success-soft text-success" : "bg-surface-2 text-muted")}>
+        {isFetching ? <Loader2 className="size-4 animate-spin" /> : status?.ok ? <CheckCircle2 className="size-4" /> : <CircleAlert className="size-4" />}
+        {status?.ok
+          ? `Verbunden mit Immich ${status.version} als ${status.user} (${status.via === "local" ? "lokale Adresse" : "öffentliche Adresse"})`
+          : status?.configured
+            ? `Keine Verbindung: ${status.error}`
+            : "Noch nicht verbunden"}
+      </div>
+
+      <H3>Finalisieren</H3>
+      <Field label={`JPEG-Qualität: ${form.jpegQuality}`}>
+        <input
+          type="range"
+          className="lr"
+          min={70}
+          max={100}
+          value={form.jpegQuality}
+          onChange={(e) => setForm({ ...form, jpegQuality: Number(e.target.value) })}
+        />
+      </Field>
+      <Toggle
+        checked={form.trashOriginal}
+        onChange={(v) => setForm({ ...form, trashOriginal: v })}
+        label="Original (RAW) nach dem Finalisieren in den Immich-Papierkorb verschieben"
+      />
+      {status?.cache && (
+        <p className="text-[12px] text-subtle">
+          Zwischenspeicher für entwickelte RAWs (für alle Benutzer): {(status.cache.bytes / 1024 ** 3).toFixed(1)} von{" "}
+          {(status.cache.limit / 1024 ** 3).toFixed(0)} GB
+        </p>
+      )}
+
+      <div className="flex justify-between gap-2 border-t border-line pt-3">
+        {settings?.hasApiKey ? (
+          <Button variant="ghost" size="sm" onClick={() => confirm("Verbindung zu Immich trennen? Der API-Schlüssel wird gelöscht.") && void save({ disconnect: true })}>
+            Verbindung trennen
+          </Button>
+        ) : (
+          <span />
+        )}
+        <Button variant="primary" loading={saving} disabled={!canSave} onClick={() => void save()}>
+          Speichern
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function AccountSettings({ user }: { user: User | null }) {
+  const [pw, setPw] = useState({ current: "", next: "", next2: "" });
   const changePw = async () => {
+    if (pw.next !== pw.next2) return toast("Die neuen Passwörter stimmen nicht überein", "error");
     try {
       await api("/api/auth/password", { method: "POST", json: { current: pw.current, password: pw.next } });
-      setPw({ current: "", next: "" });
-      toast("Passwort geändert", "success");
+      setPw({ current: "", next: "", next2: "" });
+      toast("Passwort geändert, andere Geräte sind abgemeldet", "success");
     } catch (e) {
       toast((e as Error).message, "error");
     }
   };
   return (
-    <Modal
-      open={open}
-      onClose={onClose}
-      title="Einstellungen"
-      wide
-      footer={
-        <>
-          <Button variant="ghost" onClick={onClose}>
-            Schließen
-          </Button>
-          <Button variant="primary" loading={saving} onClick={save}>
-            Speichern
-          </Button>
-        </>
-      }
-    >
-      <div className="space-y-4">
-        <h3 className="text-[12px] font-semibold tracking-wide text-subtle uppercase">Immich</h3>
-        <Field label="Interne Adresse" hint="So erreicht der Immerse-Server Immich, z. B. http://192.168.178.174:2283">
-          <Input value={form.immichUrl} onChange={(e) => setForm({ ...form, immichUrl: e.target.value })} placeholder="http://192.168.178.174:2283" />
-        </Field>
-        <Field label="Öffentliche Adresse (optional)" hint="Für „In Immich öffnen“, z. B. https://immich.vonometzinski.de">
-          <Input value={form.immichPublicUrl} onChange={(e) => setForm({ ...form, immichPublicUrl: e.target.value })} placeholder="https://…" />
-        </Field>
-        <Field
-          label="API-Schlüssel"
-          hint="In Immich unter Kontoeinstellungen → API-Schlüssel anlegen. Rechte: Alles (oder mindestens asset.*, album.read, albumAsset.create, timeline.read, user.read, server.about)."
+    <div className="space-y-4">
+      <H3 first>Angemeldet</H3>
+      <div className="flex items-center justify-between rounded-xl bg-surface-2 px-3 py-2.5">
+        <div className="text-[13px]">
+          <span className="font-semibold">{user?.username}</span>
+          {user?.isAdmin && <span className="ml-2 rounded-full bg-accent-soft px-2 py-0.5 text-[11px] text-accent">Administrator</span>}
+        </div>
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={async () => {
+            await api("/api/auth/logout", { method: "POST" });
+            location.reload();
+          }}
         >
-          <Input
-            type="password"
-            value={form.apiKey}
-            onChange={(e) => setForm({ ...form, apiKey: e.target.value })}
-            placeholder={settings?.hasApiKey ? "•••••••• (gespeichert – leer lassen zum Behalten)" : "Schlüssel einfügen"}
-          />
-        </Field>
-        <div className={cn("flex items-center gap-2 rounded-xl px-3 py-2 text-[12px]", status?.ok ? "bg-success-soft text-success" : "bg-surface-2 text-muted")}>
-          {isFetching ? <Loader2 className="size-4 animate-spin" /> : status?.ok ? <CheckCircle2 className="size-4" /> : <CircleAlert className="size-4" />}
-          {status?.ok
-            ? `Verbunden mit Immich ${status.version} als ${status.user}`
-            : status?.configured
-              ? `Keine Verbindung: ${status.error}`
-              : "Noch nicht eingerichtet"}
-        </div>
-
-        <h3 className="pt-2 text-[12px] font-semibold tracking-wide text-subtle uppercase">Finalisieren</h3>
-        <Field label={`JPEG-Qualität: ${form.jpegQuality}`}>
-          <input
-            type="range"
-            className="lr"
-            min={70}
-            max={100}
-            value={form.jpegQuality}
-            onChange={(e) => setForm({ ...form, jpegQuality: Number(e.target.value) })}
-          />
-        </Field>
-        <Toggle
-          checked={form.trashOriginal}
-          onChange={(v) => setForm({ ...form, trashOriginal: v })}
-          label="Original (RAW) nach dem Finalisieren in den Immich-Papierkorb verschieben"
-        />
-        {status?.cache && (
-          <p className="text-[12px] text-subtle">
-            Zwischenspeicher für entwickelte RAWs: {(status.cache.bytes / 1024 ** 3).toFixed(1)} von {(status.cache.limit / 1024 ** 3).toFixed(0)} GB
-          </p>
-        )}
-
-        <h3 className="pt-2 text-[12px] font-semibold tracking-wide text-subtle uppercase">Passwort ändern</h3>
-        <div className="grid grid-cols-2 gap-2">
-          <Input type="password" placeholder="Aktuelles Passwort" value={pw.current} onChange={(e) => setPw({ ...pw, current: e.target.value })} />
-          <Input type="password" placeholder="Neues Passwort" value={pw.next} onChange={(e) => setPw({ ...pw, next: e.target.value })} />
-        </div>
-        <div className="flex justify-between">
-          <Button size="sm" disabled={!pw.current || pw.next.length < 8} onClick={changePw}>
-            Passwort ändern
-          </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={async () => {
-              await api("/api/auth/logout", { method: "POST" });
-              location.reload();
-            }}
-          >
-            Abmelden
-          </Button>
-        </div>
+          Abmelden
+        </Button>
       </div>
-    </Modal>
+
+      <H3>Passwort ändern</H3>
+      <Input type="password" autoComplete="current-password" placeholder="Aktuelles Passwort" value={pw.current} onChange={(e) => setPw({ ...pw, current: e.target.value })} />
+      <div className="grid grid-cols-2 gap-2">
+        <Input type="password" autoComplete="new-password" placeholder="Neues Passwort" value={pw.next} onChange={(e) => setPw({ ...pw, next: e.target.value })} />
+        <Input type="password" autoComplete="new-password" placeholder="Wiederholen" value={pw.next2} onChange={(e) => setPw({ ...pw, next2: e.target.value })} />
+      </div>
+      <Button size="sm" disabled={!pw.current || pw.next.length < 8 || !pw.next2} onClick={changePw}>
+        Passwort ändern
+      </Button>
+    </div>
+  );
+}
+
+function UserAdmin({ me }: { me: number }) {
+  const qc = useQueryClient();
+  const { data: users } = useQuery({ queryKey: ["users"], queryFn: () => api<UserListItem[]>("/api/users") });
+  const [form, setForm] = useState({ username: "", password: "", isAdmin: false });
+  const [busy, setBusy] = useState(false);
+  const reload = () => qc.invalidateQueries({ queryKey: ["users"] });
+  const run = async (fn: () => Promise<unknown>, ok: string) => {
+    try {
+      await fn();
+      await reload();
+      toast(ok, "success");
+    } catch (e) {
+      toast((e as Error).message, "error");
+    }
+  };
+  const add = async () => {
+    setBusy(true);
+    await run(() => api("/api/users", { method: "POST", json: form }), `${form.username} angelegt`);
+    setForm({ username: "", password: "", isAdmin: false });
+    setBusy(false);
+  };
+  return (
+    <div className="space-y-4">
+      <H3 first>Benutzer</H3>
+      <p className="text-[12px] text-subtle">Jeder Benutzer verbindet sein eigenes Immich-Konto und hat eigene Bearbeitungen und Presets.</p>
+      <div className="divide-y divide-line rounded-xl border border-line">
+        {users?.map((u) => (
+          <div key={u.id} className="flex items-center gap-2 px-3 py-2 text-[13px]">
+            <span className="font-semibold">{u.username}</span>
+            {u.isAdmin && <span className="rounded-full bg-accent-soft px-2 py-0.5 text-[11px] text-accent">Admin</span>}
+            <span className="text-[11px] text-subtle">{u.immich ? "Immich verbunden" : "Immich nicht verbunden"}</span>
+            <div className="flex-1" />
+            <Button
+              size="xs"
+              variant="ghost"
+              onClick={() => {
+                const pw = prompt(`Neues Passwort für ${u.username} (mindestens 8 Zeichen):`);
+                if (pw) void run(() => api(`/api/users/${u.id}`, { method: "PUT", json: { password: pw } }), "Passwort gesetzt");
+              }}
+            >
+              Passwort
+            </Button>
+            {u.id !== me && (
+              <>
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  onClick={() => void run(() => api(`/api/users/${u.id}`, { method: "PUT", json: { isAdmin: !u.isAdmin } }), "Gespeichert")}
+                >
+                  {u.isAdmin ? "Admin entziehen" : "Zum Admin machen"}
+                </Button>
+                <Button
+                  size="xs"
+                  variant="danger"
+                  onClick={() =>
+                    confirm(`${u.username} löschen? Bearbeitungen und Presets dieses Benutzers gehen verloren. Fotos in Immich bleiben unberührt.`) &&
+                    void run(() => api(`/api/users/${u.id}`, { method: "DELETE" }), `${u.username} gelöscht`)
+                  }
+                >
+                  Löschen
+                </Button>
+              </>
+            )}
+          </div>
+        ))}
+      </div>
+
+      <H3>Benutzer anlegen</H3>
+      <div className="grid grid-cols-2 gap-2">
+        <Input autoComplete="off" placeholder="Benutzername" value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} />
+        <Input type="password" autoComplete="new-password" placeholder="Passwort (min. 8 Zeichen)" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} />
+      </div>
+      <div className="flex items-center justify-between">
+        <Toggle checked={form.isAdmin} onChange={(v) => setForm({ ...form, isAdmin: v })} label="Administrator" />
+        <Button size="sm" variant="primary" loading={busy} disabled={form.username.trim().length < 2 || form.password.length < 8} onClick={add}>
+          Anlegen
+        </Button>
+      </div>
+    </div>
   );
 }
