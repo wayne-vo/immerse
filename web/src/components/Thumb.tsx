@@ -1,4 +1,4 @@
-import { memo } from "react";
+import { memo, useEffect, useState } from "react";
 import { Check, Star } from "lucide-react";
 import { thumbUrl, type LibAsset } from "../lib/api";
 import { cn } from "./ui";
@@ -29,6 +29,13 @@ export const Thumb = memo(function Thumb({
   /** Phone grid: square, edge to edge, image cropped like the Photos app. */
   fill?: boolean;
 }) {
+  // re-render when a new edited thumbnail for this photo was uploaded
+  const [, bump] = useState(0);
+  useEffect(() => {
+    const h = (e: Event) => (e as CustomEvent<string>).detail === a.id && bump((n) => n + 1);
+    window.addEventListener("immerse:thumb", h);
+    return () => window.removeEventListener("immerse:thumb", h);
+  }, [a.id]);
   return (
     <button
       type="button"

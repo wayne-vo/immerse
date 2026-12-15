@@ -118,9 +118,21 @@ export interface Job {
   newAssetId?: string;
 }
 
-export type Scope = { kind: "all" } | { kind: "month"; month: string } | { kind: "album"; id: string; name: string } | { kind: "edited" } | { kind: "favorites" };
+export type Scope =
+  | { kind: "all" }
+  | { kind: "month"; month: string }
+  | { kind: "album"; id: string; name: string }
+  | { kind: "edited" }
+  | { kind: "favorites" };
 
-export const thumbUrl = (id: string, edited: number | null) => (edited ? `/api/recipes/${id}/thumb?v=${edited}` : `/api/assets/${id}/thumb`);
+/** Bumped when the browser uploaded a new edited thumbnail (the recipe is saved before it, see Develop). */
+const thumbBust = new Map<string, number>();
+export function thumbUploaded(id: string) {
+  thumbBust.set(id, Date.now());
+  window.dispatchEvent(new CustomEvent("immerse:thumb", { detail: id }));
+}
+export const thumbUrl = (id: string, edited: number | null) =>
+  edited ? `/api/recipes/${id}/thumb?v=${edited}&b=${thumbBust.get(id) ?? 0}` : `/api/assets/${id}/thumb`;
 
 export function saveRecipe(id: string, recipe: Recipe | null, fileName?: string) {
   return api(`/api/recipes/${id}`, { method: "PUT", json: { recipe, fileName } });

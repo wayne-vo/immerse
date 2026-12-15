@@ -17,6 +17,8 @@
   IOPaint 1.6, LaMa + SAM 2.1 tiny, CPU). Server reicht nur durch (`/api/ai/*`, eine Anfrage zur Zeit). Ergebnis =
   Patch-PNG (sRGB + Alpha-Maske) unter `data/patches/<userId>/`, im Rezept als Spot `mode:"ai"` mit `patch`/`rect`;
   `applySpots` setzt ihn in Vorschau und Export identisch ein. Ohne erreichbares IOPaint blendet die App „KI“ aus.
+  LaMa bekommt den Ausschnitt höchstens 640 px lang (`MODEL_EDGE`; in voller Auflösung entstehen Schlieren),
+  Kontext = 1,5 × Objektgröße, danach Korn passend zur Umgebung (`addGrain`). SAM-Masken werden geglättet.
 - Deploy: Push auf `main` → CT 184 baut innerhalb von 2 Minuten neu (immerse-deploy.timer). Kein CI nötig.
   PRs direkt mergen (Projektvorgabe).
 - Secrets nie ins Repo: Immich-Adressen und API-Key stehen je Benutzer in der App-Datenbank (`user_settings`).

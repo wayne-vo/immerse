@@ -32,7 +32,7 @@ import {
 } from "lucide-react";
 import { aiStatus, loadPatch, loadPatches, maskUrl, removeArea, segment, strokeMask, type Patch } from "../lib/ai";
 import { AiOverlay, type AiStroke } from "../components/develop/AiOverlay";
-import { api, saveRecipe, thumbUrl, type AssetInfo } from "../lib/api";
+import { api, saveRecipe, thumbUploaded, thumbUrl, type AssetInfo } from "../lib/api";
 import { applyToMany, copySettings, DEFAULT_COPY_GROUPS, fetchRecipes, pasteSettings } from "../lib/actions";
 import { autoSource, applySpots } from "../lib/engine/heal";
 import { compact, DEF, full, GROUPS, isEdited, type Full, type Geo, type Spot } from "../lib/engine/recipe";
@@ -182,7 +182,11 @@ export function Develop() {
       t.height = Math.round(cv.height * s);
       t.getContext("2d")!.drawImage(cv, 0, 0, t.width, t.height);
       t.toBlob(
-        (b) => b && void fetch(`/api/recipes/${assetId}/thumb`, { method: "PUT", body: b, headers: { "content-type": "image/jpeg" } }),
+        (b) =>
+          b &&
+          void fetch(`/api/recipes/${assetId}/thumb`, { method: "PUT", body: b, headers: { "content-type": "image/jpeg" } }).then(
+            (r) => r.ok && thumbUploaded(assetId),
+          ),
         "image/jpeg",
         0.85,
       );
