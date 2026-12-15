@@ -1,3 +1,5 @@
+<p align="center"><img src="web/public/icons/favicon.svg" width="112" alt="Immerse-Icon: gedämpftes Farbrad"></p>
+
 # Immerse
 
 Selbst gehosteter RAW-Editor als Lightroom-Ersatz, der auf [Immich](https://immich.app) aufsetzt.

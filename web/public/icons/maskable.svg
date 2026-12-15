@@ -1,13 +1,17 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <defs>
-    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#4f7bff"/>
-      <stop offset="0.55" stop-color="#7c5cff"/>
-      <stop offset="1" stop-color="#e2559b"/>
-    </linearGradient>
-  </defs>
-  <!-- Full bleed for maskable icons; the glyph stays inside the 80 % safe zone. -->
-  <rect width="64" height="64" fill="url(#g)"/>
-  <circle cx="32" cy="32" r="13" fill="none" stroke="#fff" stroke-width="4"/>
-  <rect x="29.75" y="21.5" width="4.5" height="21" rx="2.25" fill="#fff"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <!-- Full bleed for maskable icons; the wheel (radius 30) stays inside the 80 % safe zone. -->
+  <rect width="100" height="100" fill="#111111"/>
+  <path d="M50.00 20.00 A30 30 0 0 1 64.08 23.51 L58.92 33.22 A19 19 0 0 0 50.00 31.00 Z" fill="#b76060"/>
+  <path d="M65.00 24.02 A30 30 0 0 1 75.44 34.10 L66.11 39.93 A19 19 0 0 0 59.50 33.55 Z" fill="#b78c60"/>
+  <path d="M75.98 35.00 A30 30 0 0 1 79.98 48.95 L68.99 49.34 A19 19 0 0 0 66.45 40.50 Z" fill="#b7b760"/>
+  <path d="M80.00 50.00 A30 30 0 0 1 76.49 64.08 L66.78 58.92 A19 19 0 0 0 69.00 50.00 Z" fill="#8cb760"/>
+  <path d="M75.98 65.00 A30 30 0 0 1 65.90 75.44 L60.07 66.11 A19 19 0 0 0 66.45 59.50 Z" fill="#60b760"/>
+  <path d="M65.00 75.98 A30 30 0 0 1 51.05 79.98 L50.66 68.99 A19 19 0 0 0 59.50 66.45 Z" fill="#60b78c"/>
+  <path d="M50.00 80.00 A30 30 0 0 1 35.92 76.49 L41.08 66.78 A19 19 0 0 0 50.00 69.00 Z" fill="#60b7b7"/>
+  <path d="M35.00 75.98 A30 30 0 0 1 24.56 65.90 L33.89 60.07 A19 19 0 0 0 40.50 66.45 Z" fill="#608cb7"/>
+  <path d="M24.02 65.00 A30 30 0 0 1 20.02 51.05 L31.01 50.66 A19 19 0 0 0 33.55 59.50 Z" fill="#6060b7"/>
+  <path d="M20.00 50.00 A30 30 0 0 1 23.51 35.92 L33.22 41.08 A19 19 0 0 0 31.00 50.00 Z" fill="#8c60b7"/>
+  <path d="M24.02 35.00 A30 30 0 0 1 34.10 24.56 L39.93 33.89 A19 19 0 0 0 33.55 40.50 Z" fill="#b760b7"/>
+  <path d="M35.00 24.02 A30 30 0 0 1 48.95 20.02 L49.34 31.01 A19 19 0 0 0 40.50 33.55 Z" fill="#b7608c"/>
+  <circle cx="50" cy="50" r="12" fill="#ececec"/>
 </svg>
