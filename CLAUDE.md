@@ -46,6 +46,8 @@
 - Rendering muss in Vorschau und Export identisch bleiben: jede Bildänderung gehört in
   `web/src/lib/engine/renderer.ts` (Shader) bzw. `heal.ts`, nie nur in die Vorschau.
   Radien relativ zur Bildgröße (`fullLong`), nicht in festen Pixeln.
+  Rauschreduzierung (`detail.noise`/`colorNoise`, Pass 2 vor dem Schärfen): bilateral 5×5, Schrittweite
+  ~1,2 Vollbild-Pixel; wirkt erst bei 1:1 voll.
 - Rezept-Format (`web/src/lib/engine/recipe.ts`) ist gespeichert – nur abwärtskompatibel erweitern
   (neue Felder mit Default in `DEF`, `full()` füllt fehlende auf). Gruppen = Einheit für Kopieren/Sync/Presets.
 - Immich-API: Version 3.x (`/api/search/metadata`, `/api/timeline/buckets`, Upload `POST /api/assets`

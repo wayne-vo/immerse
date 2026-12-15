@@ -57,7 +57,7 @@ export interface Recipe {
   };
   curve?: { rgb: CurvePoint[]; r: CurvePoint[]; g: CurvePoint[]; b: CurvePoint[] };
   hsl?: { hue: number[]; sat: number[]; lum: number[] };
-  detail?: { sharpen: number; radius: number; detail: number };
+  detail?: { sharpen: number; radius: number; detail: number; noise?: number; colorNoise?: number };
   effects?: { vignette: number; midpoint: number; grain: number };
   geo?: Geo;
   spots?: Spot[];
@@ -71,7 +71,7 @@ export const GROUP_LABEL: Record<Group, string> = {
   basic: "Grundeinstellungen",
   curve: "Gradationskurve",
   hsl: "HSL / Farbe",
-  detail: "Schärfen",
+  detail: "Details (Schärfen, Rauschen)",
   effects: "Effekte",
   geo: "Zuschnitt & Ausrichtung",
   spots: "Bereichsreparatur",
@@ -102,7 +102,7 @@ export const DEF = {
   },
   curve: { rgb: LINEAR, r: LINEAR, g: LINEAR, b: LINEAR },
   hsl: { hue: [0, 0, 0, 0, 0, 0, 0, 0], sat: [0, 0, 0, 0, 0, 0, 0, 0], lum: [0, 0, 0, 0, 0, 0, 0, 0] },
-  detail: { sharpen: 40, radius: 1, detail: 25 },
+  detail: { sharpen: 40, radius: 1, detail: 25, noise: 0, colorNoise: 0 },
   effects: { vignette: 0, midpoint: 50, grain: 0 },
   geo: { rot: 0, flip: false, angle: 0, crop: null } as Geo,
   spots: [] as Spot[],

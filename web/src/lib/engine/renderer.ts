@@ -7,7 +7,7 @@
  *  pass 1  colour and tone in source space: white balance, exposure, highlight roll-off, base curve,
  *          dehaze, whites/blacks, highlights/shadows, contrast, texture/clarity, tone curve, HSL,
  *          vibrance/saturation → display-referred sRGB in a float texture (with mipmaps)
- *  pass 2  geometry (crop/rotate/straighten via one affine matrix), sharpening, vignette, grain
+ *  pass 2  geometry (crop/rotate/straighten via one affine matrix), noise reduction, sharpening, vignette, grain
  *
  * Every radius is relative to the image size, so the preview (smaller proxy) and the full-size export
  * look the same.
@@ -213,6 +213,7 @@ uniform vec2 srcTexel;     // 1 / source size
 uniform mat3 geo;          // output uv → source uv
 uniform vec2 outSize;      // output size in pixels (of this render)
 uniform float sharpAmt, sharpPx, sharpThr;
+uniform float nrLum, nrCol, nrPx;   // noise reduction: luminance / colour amount 0..1, step in source px
 uniform float vigAmt, vigMid, grainAmt, grainScale;
 uniform vec3 bg;
 out vec4 o;
@@ -226,13 +227,48 @@ void main() {
   vec2 t = vec2(s.x, s.y);
   vec3 c = texture(img, t).rgb;
 
+  // Noise reduction: edge-preserving (bilateral) average over a 5x5 grid. Luminance uses a tight
+  // brightness tolerance, colour averages only the chroma over a wider grid, stopped at luminance edges.
+  if (nrLum > 0.0 || nrCol > 0.0) {
+    const vec3 W = vec3(0.2126, 0.7152, 0.0722);
+    vec3 c0 = textureLod(img, t, 0.0).rgb;
+    float l0 = dot(c0, W);
+    float sl = 0.006 + nrLum * 0.07;           // brightness tolerance
+    float lsum = 0.0, lw = 0.0;
+    vec3 csum = vec3(0.0); float cw = 0.0;
+    for (int y = -2; y <= 2; y++) {
+      for (int x = -2; x <= 2; x++) {
+        vec2 o = vec2(float(x), float(y));
+        float sp = exp(-dot(o, o) / 4.5);
+        if (nrLum > 0.0) {
+          vec3 q = textureLod(img, t + o * srcTexel * nrPx, 0.0).rgb;
+          float d = dot(q, W) - l0;
+          float w = sp * exp(-d * d / (2.0 * sl * sl));
+          lsum += dot(q, W) * w; lw += w;
+        }
+        if (nrCol > 0.0) {
+          vec3 q = textureLod(img, t + o * srcTexel * nrPx * 2.5, 0.0).rgb;
+          float d = dot(q, W) - l0;
+          float w = sp * exp(-d * d / 0.02);
+          csum += (q - dot(q, W)) * w; cw += w;
+        }
+      }
+    }
+    float l = nrLum > 0.0 ? mix(l0, lsum / lw, min(1.0, nrLum * 1.5)) : l0;
+    vec3 ch = c0 - l0;
+    if (nrCol > 0.0) ch = mix(ch, csum / cw, nrCol);
+    c = vec3(l) + ch;
+  }
+
   if (sharpAmt > 0.0 && sharpPx > 0.25) {
     vec2 r = srcTexel * sharpPx;
     vec3 c0 = textureLod(img, t, 0.0).rgb;
     vec3 b = (textureLod(img, t + vec2(r.x, 0.0), 0.0).rgb + textureLod(img, t - vec2(r.x, 0.0), 0.0).rgb
             + textureLod(img, t + vec2(0.0, r.y), 0.0).rgb + textureLod(img, t - vec2(0.0, r.y), 0.0).rgb) * 0.25;
     vec3 d = c0 - b;
-    float m = smoothstep(sharpThr, sharpThr * 2.0 + 0.002, abs(dot(d, vec3(0.333))));
+    // with noise reduction, keep the sharpening from bringing the noise back
+    float thr = sharpThr + nrLum * 0.03;
+    float m = smoothstep(thr, thr * 2.0 + 0.002, abs(dot(d, vec3(0.333))));
     c += d * sharpAmt * 1.6 * m;
   }
 
@@ -539,6 +575,10 @@ export class Renderer {
     gl.uniform1f(P.u("sharpAmt"), before ? 0 : r.detail.sharpen / 100);
     gl.uniform1f(P.u("sharpPx"), r.detail.radius * scale);
     gl.uniform1f(P.u("sharpThr"), ((100 - r.detail.detail) / 100) * 0.03);
+    // noise is a property of full-res pixels: grid step of ~1.2 full-res px, at least one proxy pixel
+    gl.uniform1f(P.u("nrLum"), before ? 0 : (r.detail.noise ?? 0) / 100);
+    gl.uniform1f(P.u("nrCol"), before ? 0 : (r.detail.colorNoise ?? 0) / 100);
+    gl.uniform1f(P.u("nrPx"), Math.max(1, 1.2 * scale));
     gl.uniform1f(P.u("vigAmt"), before ? 0 : r.effects.vignette / 100);
     gl.uniform1f(P.u("vigMid"), r.effects.midpoint / 100);
     gl.uniform1f(P.u("grainAmt"), before ? 0 : r.effects.grain / 100);
