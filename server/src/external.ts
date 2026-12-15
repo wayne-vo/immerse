@@ -24,15 +24,20 @@ async function el(key: string, pathname: string, init: RequestInit = {}, timeout
   if (!res.ok) {
     const text = await res.text();
     let msg = text.slice(0, 300);
+    let code = "";
     try {
-      const j = JSON.parse(text) as { detail?: { message?: string; status?: string } | string };
+      const j = JSON.parse(text) as { detail?: { message?: string; status?: string; code?: string } | string };
       msg = typeof j.detail === "string" ? j.detail : (j.detail?.message ?? j.detail?.status ?? msg);
+      code = typeof j.detail === "string" ? "" : (j.detail?.code ?? j.detail?.status ?? "");
     } catch {
       /* not JSON */
     }
-    if (res.status === 401) msg = "API-Schlüssel ungültig";
-    if (res.status === 402) msg = "Dein ElevenLabs-Abo erlaubt die Bild-API nicht (ab Pro)";
-    throw Object.assign(new Error(`ElevenLabs: ${msg}`), { status: res.status });
+    // a key restricted to some endpoints answers 401/403 "missing_permissions": say which permission is missing
+    const perm = /missing_permission|insufficient_permission/i.test(code + msg);
+    if (perm) msg = `Dem API-Schlüssel fehlt eine Berechtigung (${msg})`;
+    else if (res.status === 401) msg = `API-Schlüssel ungültig (${msg})`;
+    if (res.status === 402) msg = `Dein ElevenLabs-Abo erlaubt das nicht (${msg})`;
+    throw Object.assign(new Error(`ElevenLabs: ${msg}`), { status: res.status, perm });
   }
   return res;
 }
@@ -69,7 +74,8 @@ export function externalRoutes(app: Hono) {
     try {
       await credits(k);
     } catch (e) {
-      return c.json({ error: (e as Error).message }, 400);
+      // without the "User: read" permission the key still works for images, only the credits stay unknown
+      if (!(e as { perm?: boolean }).perm) return c.json({ error: (e as Error).message }, 400);
     }
     saveSettings(uid(), { elevenlabsKey: k });
     return c.json({ ok: true });
