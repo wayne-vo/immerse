@@ -45,7 +45,9 @@ export function clientIp(c: Context) {
   }
 }
 
-const isHomeNet = (ip: string) => /^(::ffff:)?(192\.168\.|127\.)/.test(ip) || ip === "::1";
+/** Private ranges: LAN, loopback and the Docker bridge (port mapping can hide the LAN address). */
+const isHomeNet = (ip: string) =>
+  /^(::ffff:)?(192\.168\.|127\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(ip) || ip === "::1";
 
 function newSession(c: Context) {
   const token = crypto.randomBytes(32).toString("base64url");
