@@ -24,7 +24,8 @@ zurück nach Immich gelegt. Das RAW wandert danach in den Immich-Papierkorb.
 - **Entwickeln** (Lightroom-Layout): Weißabgleich, Belichtung, Kontrast, Lichter, Tiefen, Weiß, Schwarz,
   Struktur, Klarheit, Dunst entfernen, Dynamik, Sättigung, Gradationskurve (RGB + Kanäle), HSL für 8
   Farbbereiche, Schärfen, Vignette, Körnung, Freistellen/Drehen/Spiegeln/Ausrichten, Bereichsreparatur
-  (Entfernen wie ein Retuschepinsel für Pickel und Flecken, Reparieren, Kopieren), Zoom per Pinch, Doppeltippen,
+  (Entfernen wie ein Retuschepinsel für Pickel und Flecken, Reparieren, Kopieren, optional KI: Objekt antippen
+  oder übermalen und entfernen lassen), Zoom per Pinch, Doppeltippen,
   Strg+Mausrad oder Z, Histogramm, Vorher/Nachher, Verlauf mit Rückgängig
 - **Massenbearbeitung**: Einstellungen kopieren/einfügen, synchronisieren auf die Auswahl, „Vorherige“,
   Presets (mit Auswahl der Gruppen)
@@ -110,3 +111,16 @@ Benötigt lokal `dcraw_emu` (libraw-bin / libraw-tools) und `exiftool`.
 | ⌘Z / ⌘⇧Z | Rückgängig / Wiederholen |
 | ⌘⇧C / ⌘⇧V | Einstellungen kopieren / einfügen |
 | ⌘A | Alle auswählen (Bibliothek) |
+
+## KI-Retusche (optional)
+
+Objekte entfernen (z. B. Mülleimer, Personen im Hintergrund) mit [IOPaint](https://github.com/Sanster/IOPaint):
+LaMa füllt die Fläche, SAM 2.1 wählt ein Objekt per Antippen aus. Läuft auf der CPU, braucht beim Arbeiten etwa
+1,5–2 GB RAM und beim ersten Start einmalig rund 350 MB Modelle (in `data/models`).
+
+```sh
+echo COMPOSE_PROFILES=ai > .env
+docker compose up -d --build
+```
+
+Ohne diesen Container blendet Immerse den Modus „KI“ einfach aus.

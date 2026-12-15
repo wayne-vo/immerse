@@ -26,7 +26,12 @@ import {
   ChevronDown,
   ZoomIn,
   Trash2,
+  Sparkles,
+  Brush,
+  Pointer,
 } from "lucide-react";
+import { aiStatus, loadPatch, loadPatches, maskUrl, removeArea, segment, strokeMask, type Patch } from "../lib/ai";
+import { AiOverlay, type AiStroke } from "../components/develop/AiOverlay";
 import { api, saveRecipe, thumbUrl, type AssetInfo } from "../lib/api";
 import { applyToMany, copySettings, DEFAULT_COPY_GROUPS, fetchRecipes, pasteSettings } from "../lib/actions";
 import { autoSource, applySpots } from "../lib/engine/heal";
@@ -65,7 +70,7 @@ const ASPECTS: [string, number][] = [
 
 type Panel = "edit" | "presets" | "crop" | "heal" | "history" | "more" | "light" | "color" | "effects" | "detail";
 
-const MODE_LABEL: Record<Spot["mode"], string> = { remove: "Entfernen", heal: "Reparieren", clone: "Kopieren" };
+const MODE_LABEL: Record<Spot["mode"], string> = { remove: "Entfernen", heal: "Reparieren", clone: "Kopieren", ai: "KI" };
 
 export function Develop() {
   const layout = useLayout();
@@ -100,6 +105,18 @@ export function Develop() {
   const multiAt = useRef(0);
   const lastTap = useRef<{ t: number; x: number; y: number } | null>(null);
   const [peek, setPeek] = useState(false);
+  // AI retouching: current selection (taps for SAM and/or painted strokes) before it is removed
+  const { data: ai } = useQuery({ queryKey: ["ai-status"], queryFn: aiStatus, staleTime: 60_000 });
+  const [patches, setPatches] = useState<Map<string, Patch>>(new Map());
+  const [aiToolPick, setAiTool] = useState<"tap" | "brush">("tap");
+  const [aiSel, setAiSel] = useState<{ strokes: AiStroke[]; clicks: [number, number, number][]; sam: Uint8Array | null; url: string | null }>({
+    strokes: [],
+    clicks: [],
+    sam: null,
+    url: null,
+  });
+  const [aiBusy, setAiBusy] = useState<string | null>(null);
+  const aiTool = ai?.segment ? aiToolPick : "brush";
   const peekTimer = useRef(0);
   const [view, setView] = useState({ w: 800, h: 600 });
   const [hist, setHist] = useState<Hist>(null);
@@ -240,12 +257,12 @@ export function Develop() {
   useEffect(() => {
     const ren = renRef.current;
     if (!ren || !src) return;
-    const key = JSON.stringify(r.spots);
+    const key = JSON.stringify(r.spots) + "#" + [...patches.keys()].join();
     if (ren.source === src && key === spotsKey) return;
     let data = src.data;
     if (r.spots.length) {
       data = new Float32Array(src.data);
-      applySpots(data, src.w, src.h, r.spots);
+      applySpots(data, src.w, src.h, r.spots, patches);
     }
     try {
       ren.setSource(src, data);
@@ -254,7 +271,25 @@ export function Develop() {
       setEngineError((e as Error).message);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [src, r.spots]);
+  }, [src, r.spots, patches]);
+
+  // patches of AI retouches referenced by the recipe
+  useEffect(() => {
+    if (!r.spots.some((s) => s.mode === "ai" && s.patch && !patches.has(s.patch))) return;
+    let live = true;
+    void loadPatches(r.spots).then((m) => live && setPatches((old) => new Map([...old, ...m])));
+    return () => {
+      live = false;
+    };
+  }, [r.spots, patches]);
+
+  // a new photo or leaving the tool drops an unfinished AI selection
+  const clearAi = () =>
+    setAiSel((s) => {
+      if (s.url) URL.revokeObjectURL(s.url);
+      return { strokes: [], clicks: [], sam: null, url: null };
+    });
+  useEffect(clearAi, [id, tool]);
 
   // ---- render ---------------------------------------------------------------------------
   const dpr = window.devicePixelRatio || 1;
@@ -528,10 +563,82 @@ export function Develop() {
     </div>
   );
 
+  const spotData = () => {
+    const d = new Float32Array(src!.data);
+    if (r.spots.length) applySpots(d, W, H, r.spots, patches);
+    return d;
+  };
+  const aiKey = `${id}|${JSON.stringify(r.spots)}|${[...patches.keys()].join()}`;
+  const aiTap = async (x: number, y: number, add: boolean) => {
+    if (!src || aiBusy || !ai?.segment) return;
+    const clicks: [number, number, number][] = [...aiSel.clicks, [x, y, add ? 1 : 0]];
+    setAiSel((s) => ({ ...s, clicks }));
+    setAiBusy("KI wählt aus …");
+    try {
+      const m = await segment(spotData, W, H, aiKey, clicks);
+      const url = await maskUrl(m, W, H);
+      setAiSel((s) => {
+        if (s.url) URL.revokeObjectURL(s.url);
+        return { ...s, clicks, sam: m, url };
+      });
+    } catch (e) {
+      setAiSel((s) => ({ ...s, clicks: s.clicks.slice(0, -1) }));
+      toast((e as Error).message, "error");
+    } finally {
+      setAiBusy(null);
+    }
+  };
+  const aiRemove = async () => {
+    if (!src || aiBusy) return;
+    const mask = strokeMask(aiSel.strokes, aiSel.sam, W, H);
+    setAiBusy("KI entfernt …");
+    try {
+      const spot = await removeArea(spotData(), W, H, mask);
+      if (!spot) return;
+      const p = await loadPatch(spot.patch!);
+      setPatches((old) => new Map(old).set(spot.patch!, p));
+      commit("KI-Entfernen", { ...rRef.current, spots: [...rRef.current.spots, spot] });
+      clearAi();
+    } catch (e) {
+      toast((e as Error).message, "error");
+    } finally {
+      setAiBusy(null);
+    }
+  };
+  const aiHas = aiSel.strokes.length > 0 || !!aiSel.sam;
+  const aiBar = (
+    <>
+      <div className="flex gap-1 rounded-lg bg-surface-2 p-0.5">
+        {ai?.segment && (
+          <button
+            onClick={() => setAiTool("tap")}
+            className={cn("flex items-center gap-1.5 rounded-md px-2.5 py-1 font-semibold", aiTool === "tap" ? "bg-surface-3 text-fg" : "text-subtle")}
+          >
+            <Pointer className="size-3.5" /> Antippen
+          </button>
+        )}
+        <button
+          onClick={() => setAiTool("brush")}
+          className={cn("flex items-center gap-1.5 rounded-md px-2.5 py-1 font-semibold", aiTool === "brush" ? "bg-surface-3 text-fg" : "text-subtle")}
+        >
+          <Brush className="size-3.5" /> Pinsel
+        </button>
+      </div>
+      <Button size="sm" variant="primary" icon={<Sparkles className="size-3.5" />} disabled={!aiHas || !!aiBusy} onClick={() => void aiRemove()}>
+        Entfernen
+      </Button>
+      {aiHas && (
+        <Button size="sm" variant="ghost" disabled={!!aiBusy} onClick={clearAi}>
+          Auswahl verwerfen
+        </Button>
+      )}
+    </>
+  );
+
   const healBar = (
     <div className="flex flex-wrap items-center gap-3 border-b border-line bg-surface/50 px-3 py-2 text-[12px]">
       <div className="flex gap-1 rounded-lg bg-surface-2 p-0.5">
-        {(["remove", "heal", "clone"] as const).map((m) => (
+        {(ai?.available ? (["remove", "heal", "clone", "ai"] as const) : (["remove", "heal", "clone"] as const)).map((m) => (
           <button
             key={m}
             onClick={() => setBrush({ ...brush, mode: m })}
@@ -541,7 +648,8 @@ export function Develop() {
           </button>
         ))}
       </div>
-      <div className="w-44">
+      {brush.mode === "ai" && aiBar}
+      <div className={cn("w-44", brush.mode === "ai" && aiTool === "tap" && "hidden")}>
         <Slider
           label="Größe"
           value={Math.round(brush.r * 1000)}
@@ -559,7 +667,7 @@ export function Develop() {
           def={12}
         />
       </div>
-      <div className="w-36">
+      <div className={cn("w-36", brush.mode === "ai" && "hidden")}>
         <Slider
           label="Weiche Kante"
           value={Math.round(brush.feather * 100)}
@@ -586,7 +694,13 @@ export function Develop() {
           Punkt löschen
         </Button>
       )}
-      <span className="text-subtle">{r.spots.length} Punkte · Klicken setzt einen Punkt, Quelle wird automatisch gewählt</span>
+      <span className="text-subtle">
+        {brush.mode === "ai"
+          ? aiTool === "tap"
+            ? "Objekt antippen, KI wählt es aus (Alt-Klick nimmt weg). Dann „Entfernen“."
+            : "Über das Objekt malen, dann „Entfernen“."
+          : `${r.spots.length} Punkte · Klicken setzt einen Punkt, Quelle wird automatisch gewählt`}
+      </span>
       <div className="flex-1" />
       <Button size="sm" variant="primary" onClick={() => setTool("none")}>
         Fertig
@@ -713,7 +827,24 @@ export function Develop() {
         >
           <canvas ref={canvasRef} className="block h-full w-full shadow-[0_20px_60px_-20px_rgba(0,0,0,0.9)]" />
           {tool === "crop" && src && <CropOverlay geo={r.geo} W={W} H={H} onChange={(g) => setGeo(g)} onCommit={(g) => setGeo(g, "Freistellen")} />}
-          {tool === "heal" && src && renRef.current && out && (
+          {tool === "heal" && brush.mode === "ai" && src && renRef.current && out && (
+            <AiOverlay
+              matrix={renRef.current.matrix(r)}
+              srcW={W}
+              srcH={H}
+              outW={out.w}
+              brush={brush.r}
+              zoom={zv.s}
+              mode={aiTool}
+              strokes={aiSel.strokes}
+              maskUrl={aiSel.url}
+              clicks={aiSel.clicks}
+              blocked={(t) => multiAt.current >= t || !!aiBusy}
+              onStroke={(st) => setAiSel((s) => ({ ...s, strokes: [...s.strokes, st] }))}
+              onTap={(x, y, add) => void aiTap(x, y, add)}
+            />
+          )}
+          {tool === "heal" && brush.mode !== "ai" && src && renRef.current && out && (
             <HealOverlay
               spots={r.spots}
               selected={selSpot}
@@ -730,7 +861,7 @@ export function Develop() {
               onAdd={(x, y) => {
                 // sample the source from the pixels with the existing spots applied
                 const data = new Float32Array(src.data);
-                if (r.spots.length) applySpots(data, W, H, r.spots);
+                if (r.spots.length) applySpots(data, W, H, r.spots, patches);
                 const s = autoSource(data, W, H, x, y, brush.r);
                 const spot: Spot = { x, y, r: brush.r, sx: s.sx, sy: s.sy, mode: brush.mode, feather: brush.feather, opacity: 1 };
                 commit(MODE_LABEL[brush.mode], { ...r, spots: [...r.spots, spot] });
@@ -738,7 +869,7 @@ export function Develop() {
               }}
               onMove={(i, x, y, which) => {
                 const spots = r.spots.map((s, k) => {
-                  if (k !== i) return s;
+                  if (k !== i || s.mode === "ai") return s;
                   if (which === "src") return { ...s, sx: x, sy: y };
                   return { ...s, sx: s.sx + (x - s.x), sy: s.sy + (y - s.y), x, y };
                 });
@@ -760,6 +891,12 @@ export function Develop() {
             </div>
           )}
           {loadError && <div className="rounded-xl bg-danger-soft px-4 py-2 text-[12px] text-danger">{loadError}</div>}
+        </div>
+      )}
+      {aiBusy && (
+        <div className="glass pointer-events-none absolute top-4 left-1/2 flex -translate-x-1/2 items-center gap-2 rounded-full border border-line px-4 py-1.5 text-[13px] text-fg">
+          <Loader2 className="size-4 animate-spin" />
+          {aiBusy}
         </div>
       )}
       {engineError && <div className="absolute top-4 left-1/2 -translate-x-1/2 rounded-xl bg-danger-soft px-4 py-2 text-[12px] text-danger">{engineError}</div>}

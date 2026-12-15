@@ -126,7 +126,7 @@ export function HealOverlay({
             const sel = i === selected;
             return (
               <g key={i} opacity={sel ? 1 : 0.75}>
-                {s.mode !== "remove" && (
+                {s.mode !== "remove" && s.mode !== "ai" && (
                   <>
                     <line x1={`${d.u}%`} y1={`${d.v}%`} x2={`${src.u}%`} y2={`${src.v}%`} stroke="white" strokeOpacity={0.5} strokeWidth={1 / zoom} />
                     <circle
@@ -178,7 +178,7 @@ export function HealOverlay({
                 className="absolute size-4 -translate-x-1/2 -translate-y-1/2 cursor-move rounded-full bg-white/80 shadow touch:size-6"
                 style={{ left: `${d.u}%`, top: `${d.v}%`, scale: "var(--iz, 1)" }}
               />
-              {s.mode !== "remove" && (
+              {s.mode !== "remove" && s.mode !== "ai" && (
                 <div
                   onPointerDown={grab("src")}
                   className="absolute size-3 -translate-x-1/2 -translate-y-1/2 cursor-move rounded-full border border-white bg-black/50 touch:size-5"

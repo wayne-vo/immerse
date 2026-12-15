@@ -12,7 +12,11 @@
   teilen Strichstärken durch den Zoom. Zwei Finger werden in der Capture-Phase abgefangen; Touch-Punkte beim
   Reparieren erst beim Loslassen setzen, damit ein Pinch sie verwerfen kann.
 - Bereichsreparatur-Modi (`heal.ts`): remove (Standard, „Entfernen“: Füllung aus dem Ring + nur Feinstruktur der
-  Quelle, ganzzahliger Versatz), heal, clone. Bestehende Modi nicht verändern (gespeicherte Rezepte).
+  Quelle, ganzzahliger Versatz), heal, clone, ai. Bestehende Modi nicht verändern (gespeicherte Rezepte).
+- KI-Retusche (`server/src/ai.ts`, `web/src/lib/ai.ts`): optionaler Container `iopaint/` (Compose-Profil `ai`,
+  IOPaint 1.6, LaMa + SAM 2.1 tiny, CPU). Server reicht nur durch (`/api/ai/*`, eine Anfrage zur Zeit). Ergebnis =
+  Patch-PNG (sRGB + Alpha-Maske) unter `data/patches/<userId>/`, im Rezept als Spot `mode:"ai"` mit `patch`/`rect`;
+  `applySpots` setzt ihn in Vorschau und Export identisch ein. Ohne erreichbares IOPaint blendet die App „KI“ aus.
 - Deploy: Push auf `main` → CT 184 baut innerhalb von 2 Minuten neu (immerse-deploy.timer). Kein CI nötig.
   PRs direkt mergen (Projektvorgabe).
 - Secrets nie ins Repo: Immich-Adressen und API-Key stehen je Benutzer in der App-Datenbank (`user_settings`).

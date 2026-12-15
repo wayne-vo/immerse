@@ -9,6 +9,7 @@
  *         towards the centre). Works well for pimples, dust spots and sensor dirt.
  * Spots are stored normalised, so the preview and the full-size export use the same data.
  */
+import type { Patch } from "../ai";
 import type { Spot } from "./recipe";
 
 const SECTORS = 16;
@@ -33,12 +34,55 @@ function sample(d: Float32Array, w: number, h: number, x: number, y: number, out
   }
 }
 
-/** Applies all spots in order; modifies `data` in place. */
-export function applySpots(data: Float32Array, w: number, h: number, spots: Spot[]) {
+/** Composites an AI patch (linear RGBA, scaled to its rect) over the data. */
+function applyPatch(data: Float32Array, w: number, h: number, s: Spot, p: Patch) {
+  const [rx0, ry0, rx1, ry1] = s.rect!;
+  const X0 = rx0 * w;
+  const Y0 = ry0 * h;
+  const sx = p.w / ((rx1 - rx0) * w);
+  const sy = p.h / ((ry1 - ry0) * h);
+  const x0 = Math.max(0, Math.floor(X0));
+  const y0 = Math.max(0, Math.floor(Y0));
+  const x1 = Math.min(w - 1, Math.ceil(rx1 * w));
+  const y1 = Math.min(h - 1, Math.ceil(ry1 * h));
+  for (let y = y0; y <= y1; y++) {
+    const v = Math.min(p.h - 1.001, Math.max(0, (y + 0.5 - Y0) * sy - 0.5));
+    const vy = Math.floor(v);
+    const fy = v - vy;
+    for (let x = x0; x <= x1; x++) {
+      const u = Math.min(p.w - 1.001, Math.max(0, (x + 0.5 - X0) * sx - 0.5));
+      const ux = Math.floor(u);
+      const fx = u - ux;
+      const i00 = (vy * p.w + ux) * 4;
+      const i10 = i00 + 4;
+      const i01 = i00 + p.w * 4;
+      const i11 = i01 + 4;
+      const k00 = (1 - fx) * (1 - fy);
+      const k10 = fx * (1 - fy);
+      const k01 = (1 - fx) * fy;
+      const k11 = fx * fy;
+      const a = (p.px[i00 + 3] * k00 + p.px[i10 + 3] * k10 + p.px[i01 + 3] * k01 + p.px[i11 + 3] * k11) * s.opacity;
+      if (a <= 0) continue;
+      const i = (y * w + x) * 3;
+      for (let c = 0; c < 3; c++) {
+        const v2 = p.px[i00 + c] * k00 + p.px[i10 + c] * k10 + p.px[i01 + c] * k01 + p.px[i11 + c] * k11;
+        data[i + c] = data[i + c] * (1 - a) + v2 * a;
+      }
+    }
+  }
+}
+
+/** Applies all spots in order; modifies `data` in place. AI spots need their patches (see lib/ai.ts). */
+export function applySpots(data: Float32Array, w: number, h: number, spots: Spot[], patches?: Map<string, Patch>) {
   const long = Math.max(w, h);
   const tmp = [0, 0, 0];
   const tmp2 = [0, 0, 0];
   for (const s of spots) {
+    if (s.mode === "ai") {
+      const p = s.patch && s.rect ? patches?.get(s.patch) : undefined;
+      if (p) applyPatch(data, w, h, s, p);
+      continue;
+    }
     const cx = s.x * w;
     const cy = s.y * h;
     const R = Math.max(1, s.r * long);
