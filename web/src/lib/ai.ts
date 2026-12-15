@@ -291,8 +291,8 @@ export async function removeArea(
       }
     }
     const res2k = Math.max(pw, ph) > 1400;
-    // Flux is billed per started megapixel: stay within 2 MP (sizes in steps of 16)
-    const s = flux ? Math.min(1, Math.sqrt(1.98e6 / (pw * ph))) : Math.min(1, (res2k ? 2048 : 1024) / Math.max(pw, ph));
+    // fal.ai bills per started megapixel: erasing up to 4 MP (~4 cents), painting a wish up to 2 MP (sizes in steps of 16)
+    const s = flux ? Math.min(1, Math.sqrt((prompt?.trim() ? 1.98e6 : 3.98e6) / (pw * ph))) : Math.min(1, (res2k ? 2048 : 1024) / Math.max(pw, ph));
     const sw = flux ? Math.max(64, Math.floor((pw * s) / 16) * 16) : Math.max(16, Math.round(pw * s));
     const sh = flux ? Math.max(64, Math.floor((ph * s) / 16) * 16) : Math.max(16, Math.round(ph * s));
     const res = await fetch("/api/ext/inpaint", {
