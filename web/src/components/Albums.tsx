@@ -74,7 +74,21 @@ function sameScope(a: Scope, b: Scope) {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
-export function ScopeItem({ scope, icon, label, count, right, indent = 0 }: { scope: Scope; icon?: ReactNode; label: string; count?: number; right?: ReactNode; indent?: number }) {
+export function ScopeItem({
+  scope,
+  icon,
+  label,
+  count,
+  right,
+  indent = 0,
+}: {
+  scope: Scope;
+  icon?: ReactNode;
+  label: string;
+  count?: number;
+  right?: ReactNode;
+  indent?: number;
+}) {
   const cur = useApp((s) => s.scope);
   const active = sameScope(cur, scope);
   return (
@@ -85,13 +99,14 @@ export function ScopeItem({ scope, icon, label, count, right, indent = 0 }: { sc
       )}
     >
       <button
+        data-scope
         onClick={() => setState({ scope, selection: [] })}
-        className="flex min-w-0 flex-1 items-center gap-2 py-1.5 pr-1 text-left text-[12.5px]"
+        className="flex min-w-0 flex-1 items-center gap-2 py-1.5 pr-1 text-left text-[12.5px] touch:py-2.5 touch:text-[15px] touch:[&>svg]:size-[18px]"
         style={{ paddingLeft: 8 + indent * 14 }}
       >
         {icon}
         <span className="flex-1 truncate">{label}</span>
-        {count !== undefined && <span className="text-[11px] text-subtle tabular-nums">{count}</span>}
+        {count !== undefined && <span className="text-[11px] text-subtle tabular-nums touch:text-[13px]">{count}</span>}
       </button>
       {right}
     </div>
@@ -123,7 +138,7 @@ function RowMenu({ items }: { items: { label: string; onClick: () => void; dange
         <Ellipsis className="size-3.5" />
       </button>
       {open && (
-        <div className="animate-fade-up absolute top-7 right-0 z-30 w-52 rounded-xl border border-line-strong bg-surface-2 p-1 shadow-float">
+        <div className="animate-fade-up absolute top-7 right-0 z-30 w-52 touch:top-9 touch:w-64 rounded-xl border border-line-strong bg-surface-2 p-1 shadow-float">
           {items.map((it) => (
             <button
               key={it.label}
@@ -132,7 +147,7 @@ function RowMenu({ items }: { items: { label: string; onClick: () => void; dange
                 it.onClick();
               }}
               className={cn(
-                "block w-full rounded-lg px-2.5 py-1.5 text-left text-[12.5px] hover:bg-surface-3",
+                "block w-full rounded-lg px-2.5 py-1.5 text-left text-[12.5px] hover:bg-surface-3 touch:py-2.5 touch:text-[15px]",
                 it.danger ? "text-danger" : "text-fg",
               )}
             >
@@ -147,7 +162,19 @@ function RowMenu({ items }: { items: { label: string; onClick: () => void; dange
 
 // ---- Dialogs ------------------------------------------------------------------------------
 
-function NameDialog({ title, initial, confirm, onClose, onSave }: { title: string; initial: string; confirm: string; onClose: () => void; onSave: (name: string) => Promise<void> }) {
+function NameDialog({
+  title,
+  initial,
+  confirm,
+  onClose,
+  onSave,
+}: {
+  title: string;
+  initial: string;
+  confirm: string;
+  onClose: () => void;
+  onSave: (name: string) => Promise<void>;
+}) {
   const [name, setName] = useState(initial);
   const [busy, setBusy] = useState(false);
   const save = async () => {
@@ -184,7 +211,17 @@ function NameDialog({ title, initial, confirm, onClose, onSave }: { title: strin
 }
 
 /** Pick a folder (or none) from the tree. `exclude` hides a folder and everything below it. */
-export function FolderPicker({ roots, value, onChange, exclude }: { roots: FolderNode[]; value: number | null; onChange: (id: number | null) => void; exclude?: number }) {
+export function FolderPicker({
+  roots,
+  value,
+  onChange,
+  exclude,
+}: {
+  roots: FolderNode[];
+  value: number | null;
+  onChange: (id: number | null) => void;
+  exclude?: number;
+}) {
   const list = flatFolders(roots);
   const hidden = new Set<number>();
   if (exclude !== undefined) {
@@ -217,7 +254,21 @@ export function FolderPicker({ roots, value, onChange, exclude }: { roots: Folde
   );
 }
 
-function MoveDialog({ title, roots, current, exclude, onClose, onMove }: { title: string; roots: FolderNode[]; current: number | null; exclude?: number; onClose: () => void; onMove: (id: number | null) => Promise<void> }) {
+function MoveDialog({
+  title,
+  roots,
+  current,
+  exclude,
+  onClose,
+  onMove,
+}: {
+  title: string;
+  roots: FolderNode[];
+  current: number | null;
+  exclude?: number;
+  onClose: () => void;
+  onMove: (id: number | null) => Promise<void>;
+}) {
   const [target, setTarget] = useState<number | null>(current);
   const [busy, setBusy] = useState(false);
   return (
@@ -353,11 +404,15 @@ export function AlbumTree() {
             dropOn === n.id && "bg-accent-soft ring-1 ring-accent",
           )}
         >
-          <button onClick={() => toggle(n.id)} className="flex min-w-0 flex-1 items-center gap-1.5 py-1.5 text-left text-[12.5px]" style={{ paddingLeft: 2 + n.depth * 14 }}>
+          <button
+            onClick={() => toggle(n.id)}
+            className="flex min-w-0 flex-1 items-center gap-1.5 py-1.5 text-left text-[12.5px] touch:py-2.5 touch:text-[15px]"
+            style={{ paddingLeft: 2 + n.depth * 14 }}
+          >
             <ChevronRight className={cn("size-3.5 shrink-0 transition", isOpen && "rotate-90")} />
             {isOpen ? <FolderOpen className="size-3.5 shrink-0" /> : <FolderIcon className="size-3.5 shrink-0" />}
             <span className="flex-1 truncate font-medium">{n.name}</span>
-            <span className="text-[11px] text-subtle tabular-nums">{n.count}</span>
+            <span className="text-[11px] text-subtle tabular-nums touch:text-[13px]">{n.count}</span>
           </button>
           <RowMenu
             items={[

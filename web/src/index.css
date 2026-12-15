@@ -5,32 +5,34 @@
    panels left and right, a neutral canvas in the middle, filmstrip at the bottom.
    --------------------------------------------------------------------------- */
 :root {
-  --bg: #0a0d18;
-  --bg-glow-1: rgba(124, 92, 255, 0.16);
-  --bg-glow-2: rgba(20, 184, 166, 0.08);
-  --surface: #131726;
-  --surface-2: #181d2e;
-  --surface-3: #1f2538;
-  --surface-glass: rgba(22, 26, 42, 0.78);
-  /* Photo canvas: close to neutral grey so colours can be judged. */
-  --canvas: #14161b;
-  --line: rgba(255, 255, 255, 0.07);
-  --line-strong: rgba(255, 255, 255, 0.13);
-  --fg: #eef1f8;
-  --muted: #9aa3b8;
-  --subtle: #6b7489;
-  --accent: #8b7bff;
-  --accent-2: #5b8cff;
-  --accent-fg: #ffffff;
-  --accent-soft: rgba(139, 123, 255, 0.16);
+  /* Neutral greys like Lightroom: no tint anywhere near the photo, so colours can be judged. */
+  --bg: #111111;
+  --bg-glow-1: transparent;
+  --bg-glow-2: transparent;
+  --surface: #1a1a1a;
+  --surface-2: #232323;
+  --surface-3: #2e2e2e;
+  --surface-glass: rgba(26, 26, 26, 0.88);
+  /* Photo canvas: neutral dark grey. */
+  --canvas: #161616;
+  --line: rgba(255, 255, 255, 0.08);
+  --line-strong: rgba(255, 255, 255, 0.15);
+  --fg: #ececec;
+  --muted: #a6a6a6;
+  --subtle: #727272;
+  /* Accent is light grey/white (Lightroom-like, colourless); dark text on it. */
+  --accent: #e6e6e6;
+  --accent-2: #ffffff;
+  --accent-fg: #111111;
+  --accent-soft: rgba(255, 255, 255, 0.1);
   --danger: #ff6369;
   --danger-soft: rgba(255, 99, 105, 0.14);
   --success: #3dd68c;
   --success-soft: rgba(61, 214, 140, 0.14);
   --warning: #ffb224;
   --warning-soft: rgba(255, 178, 36, 0.14);
-  --shadow: 0 1px 0 rgba(255, 255, 255, 0.03) inset, 0 10px 30px -14px rgba(0, 0, 0, 0.6);
-  --shadow-lg: 0 30px 80px -30px rgba(0, 0, 0, 0.8);
+  --shadow: 0 1px 0 rgba(255, 255, 255, 0.03) inset, 0 10px 30px -14px rgba(0, 0, 0, 0.7);
+  --shadow-lg: 0 30px 80px -30px rgba(0, 0, 0, 0.85);
   color-scheme: dark;
 }
 
@@ -117,26 +119,24 @@ body {
   font-size: 13px;
   -webkit-font-smoothing: antialiased;
   overflow: hidden;
-  background:
-    radial-gradient(900px 520px at 12% -8%, var(--bg-glow-1), transparent 60%),
-    radial-gradient(700px 480px at 100% 0%, var(--bg-glow-2), transparent 60%),
-    var(--bg);
+  background: var(--bg);
 }
 
 ::selection {
   background: var(--accent-soft);
 }
 
+/* Kept as class names from the Intersphere look; Immerse is colourless. */
 .text-gradient {
-  background: linear-gradient(95deg, var(--accent-2) 0%, var(--accent) 45%, #e2559b 100%);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
+  color: var(--fg);
 }
 
 .bg-accent-gradient {
-  background: linear-gradient(135deg, var(--accent-2), var(--accent));
+  background: var(--accent);
 }
+
+/* Touch devices (iPad, iPhone): everything a bit larger, see the `touch:` variant. */
+@custom-variant touch (@media (pointer: coarse));
 
 .glass {
   background: var(--surface-glass);
@@ -183,7 +183,7 @@ input[type="range"].lr::-webkit-slider-thumb {
   height: 12px;
   margin-top: -4.5px;
   border-radius: 50%;
-  background: #e9ecf5;
+  background: #f2f2f2;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
 }
 input[type="range"].lr::-moz-range-thumb {
@@ -191,7 +191,7 @@ input[type="range"].lr::-moz-range-thumb {
   height: 12px;
   border: 0;
   border-radius: 50%;
-  background: #e9ecf5;
+  background: #f2f2f2;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
 }
 input[type="range"].lr:active::-webkit-slider-thumb {
@@ -199,10 +199,28 @@ input[type="range"].lr:active::-webkit-slider-thumb {
   box-shadow: 0 0 0 4px var(--accent-soft);
 }
 
+@media (pointer: coarse) {
+  input[type="range"].lr {
+    height: 30px;
+  }
+  input[type="range"].lr::-webkit-slider-runnable-track {
+    height: 4px;
+  }
+  input[type="range"].lr::-webkit-slider-thumb {
+    width: 22px;
+    height: 22px;
+    margin-top: -9px;
+  }
+  input[type="range"].lr::-moz-range-thumb {
+    width: 22px;
+    height: 22px;
+  }
+}
+
 .checker {
   background-image:
-    linear-gradient(45deg, #1b1e26 25%, transparent 25%), linear-gradient(-45deg, #1b1e26 25%, transparent 25%),
-    linear-gradient(45deg, transparent 75%, #1b1e26 75%), linear-gradient(-45deg, transparent 75%, #1b1e26 75%);
+    linear-gradient(45deg, #1e1e1e 25%, transparent 25%), linear-gradient(-45deg, #1e1e1e 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #1e1e1e 75%), linear-gradient(-45deg, transparent 75%, #1e1e1e 75%);
   background-size: 16px 16px;
   background-position: 0 0, 0 8px, 8px -8px, -8px 0;
 }

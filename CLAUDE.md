@@ -1,8 +1,12 @@
 # Immerse – Hinweise für Claude
 
 - Sprache der Oberfläche und Doku: Deutsch. Code-Kommentare Englisch.
-- Design: Layout wie Lightroom Classic (Dark), Farben/Bausteine wie Intersphere (wayne-vo/intersphere,
-  `web/src/index.css`, `components/ui.tsx`). Immer dunkel, Foto-Fläche fast neutral grau (`--canvas`).
+- Design: Layout wie Lightroom Classic (Dark), Bausteine wie Intersphere (`web/src/index.css`, `components/ui.tsx`),
+  Farben aber farblos schwarz/grau (kein Lila, Akzent = hellgrau). Immer dunkel, Foto-Fläche neutral (`--canvas`).
+- Drei Layouts über `useLayout()` (`web/src/lib/layout.ts`): desktop, tablet (Touch/iPad, Werkzeugleiste rechts wie
+  Lightroom fürs iPad) und phone (Schublade + untere Werkzeugleiste). Touch-Größen per Tailwind-Variante `touch:`
+  (pointer: coarse); Änderungen an Reglern/Panels in allen drei Layouts prüfen (Playwright „iPad Pro 11 landscape“,
+  „iPhone 15 Pro“).
 - Deploy: Push auf `main` → CT 184 baut innerhalb von 2 Minuten neu (immerse-deploy.timer). Kein CI nötig.
   PRs direkt mergen (Projektvorgabe).
 - Secrets nie ins Repo: Immich-Adressen und API-Key stehen je Benutzer in der App-Datenbank (`user_settings`).
