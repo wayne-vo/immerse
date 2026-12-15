@@ -17,11 +17,15 @@ export interface Spot {
   /** Where the patch is taken from (normalised like x/y). */
   sx: number;
   sy: number;
-  /** remove: content-aware fill from the surroundings (source only adds texture), heal, clone */
-  mode: "remove" | "heal" | "clone";
+  /** remove: content-aware fill from the surroundings (source only adds texture), heal, clone,
+   *  ai: pixels from a stored patch (IOPaint result), see lib/ai.ts */
+  mode: "remove" | "heal" | "clone" | "ai";
   /** 0…1, soft edge share of the radius. */
   feather: number;
   opacity: number;
+  /** ai: id of the patch PNG and the area it covers (normalised x0, y0, x1, y1) */
+  patch?: string;
+  rect?: [number, number, number, number];
 }
 
 export interface Geo {

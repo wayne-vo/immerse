@@ -2,6 +2,7 @@
  * Finalizing in the browser: full-size develop → render with the recipe → JPEG → server.
  * The server then copies the metadata, uploads to Immich and moves the original to the Immich trash.
  */
+import { loadPatches } from "./ai";
 import { api, type Job } from "./api";
 import { applySpots } from "./engine/heal";
 import { full, type Recipe } from "./engine/recipe";
@@ -16,7 +17,7 @@ export async function renderJpeg(id: string, recipe: Recipe | null, quality: num
   if (r.spots.length) {
     onStep?.("Retusche");
     data = new Float32Array(src.data);
-    applySpots(data, src.w, src.h, r.spots);
+    applySpots(data, src.w, src.h, r.spots, await loadPatches(r.spots));
   }
   onStep?.("Rendere");
   const canvas = new OffscreenCanvas(1, 1);
