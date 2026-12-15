@@ -65,6 +65,8 @@ const ASPECTS: [string, number][] = [
 
 type Panel = "edit" | "presets" | "crop" | "heal" | "history" | "more" | "light" | "color" | "effects" | "detail";
 
+const MODE_LABEL: Record<Spot["mode"], string> = { remove: "Entfernen", heal: "Reparieren", clone: "Kopieren" };
+
 export function Develop() {
   const layout = useLayout();
   const [panel, setPanel] = useState<Panel | null>(() => (layout === "tablet" ? "edit" : null));
@@ -88,10 +90,20 @@ export function Develop() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [tool, setTool] = useState<Tool>("none");
   const [before, setBefore] = useState(false);
-  const [zoom, setZoom] = useState<"fit" | "1:1">("fit");
+  // zoom relative to "fit" (1 = whole photo) and pan offset of the photo centre in CSS pixels
+  const [zv, setZv] = useState({ s: 1, x: 0, y: 0 });
+  const zvRef = useRef(zv);
+  zvRef.current = zv;
+  const ptrs = useRef(new Map<number, { x: number; y: number }>());
+  const pinch = useRef<{ d: number; s: number; mx: number; my: number; x: number; y: number } | null>(null);
+  const panDrag = useRef<{ x: number; y: number; px: number; py: number } | null>(null);
+  const multiAt = useRef(0);
+  const lastTap = useRef<{ t: number; x: number; y: number } | null>(null);
+  const [peek, setPeek] = useState(false);
+  const peekTimer = useRef(0);
   const [view, setView] = useState({ w: 800, h: 600 });
   const [hist, setHist] = useState<Hist>(null);
-  const [brush, setBrush] = useState({ r: 0.012, mode: "heal" as Spot["mode"], feather: 0.5 });
+  const [brush, setBrush] = useState({ r: 0.012, mode: "remove" as Spot["mode"], feather: 0.5 });
   const [selSpot, setSelSpot] = useState(-1);
   const [spotsKey, setSpotsKey] = useState("");
   const holdRef = useRef<{ x: number; y: number; held: boolean; timer: number } | null>(null);
@@ -250,15 +262,71 @@ export function Develop() {
   const out = src && renRef.current?.source ? renRef.current.outputSize(r, frame) : null;
   const pad = layout === "phone" ? 6 : layout === "tablet" ? 16 : 32;
   const fitScale = out ? Math.min((view.w - pad * 2) / out.w, (view.h - pad * 2) / out.h) : 1;
-  const scale = zoom === "1:1" && tool === "none" ? 1 / dpr : Math.min(fitScale, 4 / dpr);
+  const scale = Math.min(fitScale, 4 / dpr);
   const css = out ? { w: Math.max(1, Math.round(out.w * scale)), h: Math.max(1, Math.round(out.h * scale)) } : null;
+  // up to 4 device pixels per source pixel; "1:1" = one device pixel per source pixel
+  const maxZ = Math.max(2, 4 / (scale * dpr));
+  const oneToOne = Math.min(maxZ, Math.max(2, 1 / (scale * dpr)));
+  const zoomed = zv.s > 1.01;
+  // render resolution follows the zoom in powers of two, so a pinch does not re-render every frame
+  const renderZ = Math.min(2 ** Math.ceil(Math.log2(Math.max(1, zv.s) - 1e-6)), 2 ** Math.ceil(Math.log2(maxZ)));
+  const clampZ = (s: number, x: number, y: number) => {
+    s = Math.min(maxZ, Math.max(1, s));
+    if (!css) return { s, x: 0, y: 0 };
+    const lx = Math.max(0, (css.w * s - view.w) / 2 + pad);
+    const ly = Math.max(0, (css.h * s - view.h) / 2 + pad);
+    return { s, x: Math.min(lx, Math.max(-lx, x)), y: Math.min(ly, Math.max(-ly, y)) };
+  };
+  /** zoom to `s`, keeping the point (px, py) (relative to the view centre) under the finger/cursor */
+  const zoomAt = (s: number, px = 0, py = 0) => {
+    const z = zvRef.current;
+    const k = Math.min(maxZ, Math.max(1, s)) / z.s;
+    setZv(clampZ(z.s * k, px - (px - z.x) * k, py - (py - z.y) * k));
+  };
+  const toggleZoom = (px = 0, py = 0) => (zvRef.current.s > 1.01 ? setZv({ s: 1, x: 0, y: 0 }) : zoomAt(oneToOne, px, py));
+  const fromCentre = (cx: number, cy: number) => {
+    const b = viewRef.current!.getBoundingClientRect();
+    return { x: cx - b.left - b.width / 2, y: cy - b.top - b.height / 2 };
+  };
+
+  // back to "fit" for a new photo, for cropping and when the view changes size
+  useEffect(() => setZv({ s: 1, x: 0, y: 0 }), [id, tool === "crop", layout]);
+
+  // trackpad pinch / Ctrl+wheel zooms, plain wheel pans a zoomed photo
+  const wheelRef = useRef<(e: WheelEvent) => void>(() => {});
+  wheelRef.current = (e: WheelEvent) => {
+    if (tool === "crop" || !src) return;
+    if (e.ctrlKey || e.metaKey) {
+      e.preventDefault();
+      const p = fromCentre(e.clientX, e.clientY);
+      zoomAt(zvRef.current.s * Math.exp(-e.deltaY * 0.005), p.x, p.y);
+    } else if (zvRef.current.s > 1.01) {
+      e.preventDefault();
+      const z = zvRef.current;
+      setZv(clampZ(z.s, z.x - e.deltaX, z.y - e.deltaY));
+    }
+  };
+  useEffect(() => {
+    const el = viewRef.current!;
+    const h = (e: WheelEvent) => wheelRef.current(e);
+    el.addEventListener("wheel", h, { passive: false });
+    // Safari: keep its own page pinch out of the photo
+    const g = (e: Event) => e.preventDefault();
+    el.addEventListener("gesturestart", g);
+    el.addEventListener("gesturechange", g);
+    return () => {
+      el.removeEventListener("wheel", h);
+      el.removeEventListener("gesturestart", g);
+      el.removeEventListener("gesturechange", g);
+    };
+  }, []);
 
   const histTimer = useRef(0);
   useEffect(() => {
     const ren = renRef.current;
     if (!ren || !src || !css || ren.source !== src) return;
     const raf = requestAnimationFrame(() => {
-      const bw = Math.min(Math.round(css.w * dpr), out!.w);
+      const bw = Math.min(Math.round(css.w * dpr * renderZ), out!.w);
       const bh = Math.max(1, Math.round((bw * css.h) / css.w));
       try {
         ren.render(r, { width: bw, height: bh, before, frame, fullLong: Math.max(info?.width ?? src.w * 2, info?.height ?? src.h * 2, src.w, src.h) });
@@ -269,7 +337,7 @@ export function Develop() {
       histTimer.current = window.setTimeout(() => setHist(ren.histogram()), 120);
     });
     return () => cancelAnimationFrame(raf);
-  }, [r, before, frame, css?.w, css?.h, src, spotsKey, info, dpr, out]);
+  }, [r, before, frame, css?.w, css?.h, src, spotsKey, info, dpr, out, renderZ]);
 
   // thumbnail after edits (not in crop mode / before view)
   const lastSaved = useRef("");
@@ -358,7 +426,7 @@ export function Develop() {
       else if (e.key === "\\") setBefore((b) => !b);
       else if (e.key === "r") setTool((t) => (t === "crop" ? "none" : "crop"));
       else if (e.key === "q") setTool((t) => (t === "heal" ? "none" : "heal"));
-      else if (e.key === "z") setZoom((z) => (z === "fit" ? "1:1" : "fit"));
+      else if (e.key === "z") toggleZoom();
       else if (e.key === "Escape" || e.key === "Enter") setTool("none");
       else if ((e.key === "Delete" || e.key === "Backspace") && tool === "heal" && selSpot >= 0) {
         commit("Punkt entfernt", { ...r, spots: r.spots.filter((_, i) => i !== selSpot) });
@@ -463,13 +531,13 @@ export function Develop() {
   const healBar = (
     <div className="flex flex-wrap items-center gap-3 border-b border-line bg-surface/50 px-3 py-2 text-[12px]">
       <div className="flex gap-1 rounded-lg bg-surface-2 p-0.5">
-        {(["heal", "clone"] as const).map((m) => (
+        {(["remove", "heal", "clone"] as const).map((m) => (
           <button
             key={m}
             onClick={() => setBrush({ ...brush, mode: m })}
             className={cn("rounded-md px-2.5 py-1 font-semibold", brush.mode === m ? "bg-surface-3 text-fg" : "text-subtle")}
           >
-            {m === "heal" ? "Reparieren" : "Kopieren"}
+            {MODE_LABEL[m]}
           </button>
         ))}
       </div>
@@ -479,7 +547,14 @@ export function Develop() {
           value={Math.round(brush.r * 1000)}
           min={2}
           max={120}
-          onChange={(v) => setBrush({ ...brush, r: v / 1000 })}
+          onChange={(v) => {
+            setBrush({ ...brush, r: v / 1000 });
+            if (selSpot >= 0) setR({ ...r, spots: r.spots.map((s, i) => (i === selSpot ? { ...s, r: v / 1000 } : s)) });
+            setPeek(true);
+            window.clearTimeout(peekTimer.current);
+            peekTimer.current = window.setTimeout(() => setPeek(false), 1500);
+          }}
+          onCommit={() => selSpot >= 0 && commit("Punktgröße")}
           format={(v) => String(v)}
           def={12}
         />
@@ -490,7 +565,11 @@ export function Develop() {
           value={Math.round(brush.feather * 100)}
           min={0}
           max={100}
-          onChange={(v) => setBrush({ ...brush, feather: v / 100 })}
+          onChange={(v) => {
+            setBrush({ ...brush, feather: v / 100 });
+            if (selSpot >= 0) setR({ ...r, spots: r.spots.map((s, i) => (i === selSpot ? { ...s, feather: v / 100 } : s)) });
+          }}
+          onCommit={() => selSpot >= 0 && commit("Weiche Kante")}
           def={50}
         />
       </div>
@@ -515,10 +594,123 @@ export function Develop() {
     </div>
   );
 
+  // Photo gestures for every layout: two fingers pinch/pan (also over the heal and crop overlays),
+  // one finger/mouse pans a zoomed photo, press and hold shows the original, a swipe at "fit"
+  // changes the photo (touch), double tap / double click toggles fit and 1:1.
+  const endHold = () => {
+    const h = holdRef.current;
+    holdRef.current = null;
+    if (h) window.clearTimeout(h.timer);
+    if (h?.held) setBefore(false);
+  };
+  const viewGestures = {
+    onPointerDownCapture: (e: React.PointerEvent) => {
+      ptrs.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (ptrs.current.size === 2 && tool !== "crop") {
+        const [a, b] = [...ptrs.current.values()];
+        const m = fromCentre((a.x + b.x) / 2, (a.y + b.y) / 2);
+        const z = zvRef.current;
+        pinch.current = { d: Math.max(10, Math.hypot(a.x - b.x, a.y - b.y)), s: z.s, mx: m.x, my: m.y, x: z.x, y: z.y };
+        panDrag.current = null;
+        multiAt.current = performance.now();
+        endHold();
+        e.stopPropagation();
+      }
+    },
+    onPointerMoveCapture: (e: React.PointerEvent) => {
+      if (!ptrs.current.has(e.pointerId)) return;
+      ptrs.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      const p = pinch.current;
+      if (p && ptrs.current.size >= 2) {
+        const [a, b] = [...ptrs.current.values()];
+        const m = fromCentre((a.x + b.x) / 2, (a.y + b.y) / 2);
+        const s = Math.min(maxZ, Math.max(1, (p.s * Math.hypot(a.x - b.x, a.y - b.y)) / p.d));
+        const k = s / p.s;
+        setZv(clampZ(s, m.x - (p.mx - p.x) * k, m.y - (p.my - p.y) * k));
+        multiAt.current = performance.now();
+        e.stopPropagation();
+      }
+    },
+    onPointerUpCapture: (e: React.PointerEvent) => {
+      ptrs.current.delete(e.pointerId);
+      if (pinch.current) {
+        multiAt.current = performance.now();
+        if (ptrs.current.size < 2) pinch.current = null;
+      }
+    },
+    onPointerCancelCapture: (e: React.PointerEvent) => {
+      ptrs.current.delete(e.pointerId);
+      if (ptrs.current.size < 2) pinch.current = null;
+    },
+    onPointerDown: (e: React.PointerEvent) => {
+      if (tool !== "none" || ptrs.current.size > 1 || (e.pointerType === "mouse" && e.button !== 0)) return;
+      if (zvRef.current.s > 1.01) {
+        panDrag.current = { x: e.clientX, y: e.clientY, px: zvRef.current.x, py: zvRef.current.y };
+        (e.currentTarget as Element).setPointerCapture(e.pointerId);
+      }
+      if (e.pointerType !== "mouse")
+        holdRef.current = { x: e.clientX, y: e.clientY, held: false, timer: window.setTimeout(() => ((holdRef.current!.held = true), setBefore(true)), 350) };
+    },
+    onPointerMove: (e: React.PointerEvent) => {
+      const h = holdRef.current;
+      if (h && !h.held && Math.hypot(e.clientX - h.x, e.clientY - h.y) > 12) window.clearTimeout(h.timer);
+      const d = panDrag.current;
+      if (d && ptrs.current.size <= 1) setZv(clampZ(zvRef.current.s, d.px + e.clientX - d.x, d.py + e.clientY - d.y));
+    },
+    onPointerUp: (e: React.PointerEvent) => {
+      panDrag.current = null;
+      const h = holdRef.current;
+      holdRef.current = null;
+      if (!h || tool !== "none") return;
+      window.clearTimeout(h.timer);
+      if (h.held) return setBefore(false);
+      if (multiAt.current >= performance.now() - 400) return;
+      const dx = e.clientX - h.x;
+      const dy = e.clientY - h.y;
+      if (Math.hypot(dx, dy) < 10) {
+        const t = performance.now();
+        const l = lastTap.current;
+        if (l && t - l.t < 300 && Math.hypot(e.clientX - l.x, e.clientY - l.y) < 30) {
+          lastTap.current = null;
+          const p = fromCentre(e.clientX, e.clientY);
+          return toggleZoom(p.x, p.y);
+        }
+        lastTap.current = { t, x: e.clientX, y: e.clientY };
+        return;
+      }
+      if (zvRef.current.s <= 1.01 && Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5) go(dx < 0 ? 1 : -1);
+    },
+    onPointerCancel: () => {
+      panDrag.current = null;
+      endHold();
+    },
+    onDoubleClick: (e: React.MouseEvent) => {
+      if (tool !== "none") return;
+      const p = fromCentre(e.clientX, e.clientY);
+      toggleZoom(p.x, p.y);
+    },
+  };
+
   const viewArea = (
-    <div ref={viewRef} className={cn("relative min-h-0 flex-1", zoom === "1:1" && tool === "none" ? "scroll-thin overflow-auto" : "overflow-hidden")}>
-      <div className="flex min-h-full min-w-full items-center justify-center" style={{ padding: pad }}>
-        <div className="relative shrink-0" style={css ? { width: css.w, height: css.h } : { display: "none" }}>
+    <div
+      ref={viewRef}
+      className={cn("relative min-h-0 flex-1 touch-none overflow-hidden select-none", zoomed && tool === "none" && "cursor-grab")}
+      {...viewGestures}
+    >
+      <div className="flex h-full w-full items-center justify-center" style={{ padding: pad }}>
+        <div
+          className="relative shrink-0 will-change-transform"
+          style={
+            css
+              ? ({
+                  width: css.w,
+                  height: css.h,
+                  transform: `translate(${zv.x}px, ${zv.y}px) scale(${zv.s})`,
+                  "--iz": 1 / zv.s,
+                } as React.CSSProperties)
+              : { display: "none" }
+          }
+        >
           <canvas ref={canvasRef} className="block h-full w-full shadow-[0_20px_60px_-20px_rgba(0,0,0,0.9)]" />
           {tool === "crop" && src && <CropOverlay geo={r.geo} W={W} H={H} onChange={(g) => setGeo(g)} onCommit={(g) => setGeo(g, "Freistellen")} />}
           {tool === "heal" && src && renRef.current && out && (
@@ -529,7 +721,11 @@ export function Develop() {
               srcW={W}
               srcH={H}
               outW={out.w}
-              brush={brush.r}
+              brush={selSpot >= 0 ? (r.spots[selSpot]?.r ?? brush.r) : brush.r}
+              peek={peek}
+              zoom={zv.s}
+              pan={zv}
+              blocked={(t) => multiAt.current >= t}
               onSelect={setSelSpot}
               onAdd={(x, y) => {
                 // sample the source from the pixels with the existing spots applied
@@ -537,7 +733,7 @@ export function Develop() {
                 if (r.spots.length) applySpots(data, W, H, r.spots);
                 const s = autoSource(data, W, H, x, y, brush.r);
                 const spot: Spot = { x, y, r: brush.r, sx: s.sx, sy: s.sy, mode: brush.mode, feather: brush.feather, opacity: 1 };
-                commit(brush.mode === "heal" ? "Reparieren" : "Kopieren", { ...r, spots: [...r.spots, spot] });
+                commit(MODE_LABEL[brush.mode], { ...r, spots: [...r.spots, spot] });
                 setSelSpot(r.spots.length);
               }}
               onMove={(i, x, y, which) => {
@@ -735,33 +931,6 @@ export function Develop() {
       }
     };
 
-    // Press and hold on the photo shows the original (like Lightroom); on the phone a swipe changes the photo.
-    const gesture = {
-      onPointerDown: (e: React.PointerEvent) => {
-        if (tool !== "none" || e.pointerType === "mouse") return;
-        holdRef.current = { x: e.clientX, y: e.clientY, held: false, timer: window.setTimeout(() => ((holdRef.current!.held = true), setBefore(true)), 350) };
-      },
-      onPointerMove: (e: React.PointerEvent) => {
-        const h = holdRef.current;
-        if (h && !h.held && Math.hypot(e.clientX - h.x, e.clientY - h.y) > 12) window.clearTimeout(h.timer);
-      },
-      onPointerUp: (e: React.PointerEvent) => {
-        const h = holdRef.current;
-        holdRef.current = null;
-        if (!h) return;
-        window.clearTimeout(h.timer);
-        if (h.held) return setBefore(false);
-        const dx = e.clientX - h.x;
-        if (zoom === "fit" && Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(e.clientY - h.y) * 1.5) go(dx < 0 ? 1 : -1);
-      },
-      onPointerCancel: () => {
-        const h = holdRef.current;
-        holdRef.current = null;
-        if (h) window.clearTimeout(h.timer);
-        if (h?.held) setBefore(false);
-      },
-    };
-
     const topBar = (
       <div className="flex h-14 shrink-0 items-center gap-1 border-b border-line bg-bg px-2">
         <IconButton title="Zurück zur Bibliothek" onClick={() => setState({ module: "library" })}>
@@ -796,7 +965,7 @@ export function Develop() {
         </IconButton>
         {!phone && (
           <>
-            <IconButton title="Zoom: Einpassen / 1:1" active={zoom === "1:1"} onClick={() => setZoom(zoom === "fit" ? "1:1" : "fit")}>
+            <IconButton title="Zoom: Einpassen / 1:1 (auch zwei Finger oder doppelt tippen)" active={zoomed} onClick={() => toggleZoom()}>
               <ZoomIn className="size-5" />
             </IconButton>
             <IconButton
@@ -830,9 +999,7 @@ export function Develop() {
       return (
         <div className="flex h-full flex-col bg-canvas">
           {topBar}
-          <div className="relative flex min-h-0 flex-1 flex-col" {...gesture}>
-            {viewArea}
-          </div>
+          <div className="relative flex min-h-0 flex-1 flex-col">{viewArea}</div>
           {panel && <div className="scroll-thin max-h-[44vh] shrink-0 overflow-y-auto border-t border-line bg-surface pt-1">{body(panel)}</div>}
           <nav className="no-scrollbar flex h-[68px] shrink-0 items-stretch gap-0.5 overflow-x-auto border-t border-line bg-bg px-1">
             {tabs.map(([id, label, icon]) => (
@@ -868,9 +1035,7 @@ export function Develop() {
         {topBar}
         <div className="flex min-h-0 flex-1">
           <div className="flex min-w-0 flex-1 flex-col bg-canvas">
-            <div className="relative flex min-h-0 flex-1 flex-col" {...gesture}>
-              {viewArea}
-            </div>
+            <div className="relative flex min-h-0 flex-1 flex-col">{viewArea}</div>
             {film && <Filmstrip />}
           </div>
           {panel && (
@@ -981,7 +1146,7 @@ export function Develop() {
             <IconButton title="Vorher/Nachher (\)" active={before} onClick={() => setBefore(!before)}>
               <SplitSquareHorizontal className="size-4" />
             </IconButton>
-            <IconButton title="Zoom: Einpassen / 1:1 (Z)" active={zoom === "1:1"} onClick={() => setZoom(zoom === "fit" ? "1:1" : "fit")}>
+            <IconButton title="Zoom: Einpassen / 1:1 (Z, Doppelklick, Pinch)" active={zoomed} onClick={() => toggleZoom()}>
               <ZoomIn className="size-4" />
             </IconButton>
             <div className="mx-1 h-5 w-px bg-line" />

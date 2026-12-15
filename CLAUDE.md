@@ -7,6 +7,12 @@
   Lightroom fürs iPad) und phone (Schublade + untere Werkzeugleiste). Touch-Größen per Tailwind-Variante `touch:`
   (pointer: coarse); Änderungen an Reglern/Panels in allen drei Layouts prüfen (Playwright „iPad Pro 11 landscape“,
   „iPhone 15 Pro“).
+- Zoom im Entwickeln: CSS-Transform (`zv` = Faktor zu „Einpassen“ + Verschiebung) auf der Fotobox, Canvas rendert in
+  Zweierpotenzen mit (`renderZ`, max. Quellauflösung). Overlays darin rechnen über `getBoundingClientRect` zurück und
+  teilen Strichstärken durch den Zoom. Zwei Finger werden in der Capture-Phase abgefangen; Touch-Punkte beim
+  Reparieren erst beim Loslassen setzen, damit ein Pinch sie verwerfen kann.
+- Bereichsreparatur-Modi (`heal.ts`): remove (Standard, „Entfernen“: Füllung aus dem Ring + nur Feinstruktur der
+  Quelle, ganzzahliger Versatz), heal, clone. Bestehende Modi nicht verändern (gespeicherte Rezepte).
 - Deploy: Push auf `main` → CT 184 baut innerhalb von 2 Minuten neu (immerse-deploy.timer). Kein CI nötig.
   PRs direkt mergen (Projektvorgabe).
 - Secrets nie ins Repo: Immich-Adressen und API-Key stehen je Benutzer in der App-Datenbank (`user_settings`).

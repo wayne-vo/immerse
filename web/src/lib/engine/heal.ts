@@ -1,6 +1,9 @@
 /**
  * Spot removal (Lightroom's "Bereichsreparatur") on the linear source pixels, on the CPU.
  *  clone: copies a patch from the source position, soft edge.
+ *  remove: fills the spot smoothly from the ring around it (inverse-distance interpolation, like a
+ *         membrane) and adds only the fine texture of an automatically chosen source patch. The
+ *         blemish itself never shows through, which makes it the best choice for pimples.
  *  heal:  like clone, but the patch is shifted in colour/brightness so its edge matches the
  *         surroundings of the spot (difference measured in 16 sectors around the ring and blended
  *         towards the centre). Works well for pimples, dust spots and sensor dirt.
@@ -9,6 +12,8 @@
 import type { Spot } from "./recipe";
 
 const SECTORS = 16;
+const RING = 48;
+const RING_R = [1.06, 1.14, 1.24];
 
 function sample(d: Float32Array, w: number, h: number, x: number, y: number, out: number[]) {
   x = Math.min(w - 1.001, Math.max(0, x));
@@ -37,8 +42,9 @@ export function applySpots(data: Float32Array, w: number, h: number, spots: Spot
     const cx = s.x * w;
     const cy = s.y * h;
     const R = Math.max(1, s.r * long);
-    const ox = (s.sx - s.x) * w;
-    const oy = (s.sy - s.y) * h;
+    // remove: whole-pixel offset, so the copied texture is not softened by interpolation
+    const ox = s.mode === "remove" ? Math.round((s.sx - s.x) * w) : (s.sx - s.x) * w;
+    const oy = s.mode === "remove" ? Math.round((s.sy - s.y) * h) : (s.sy - s.y) * h;
     const inner = R * (1 - Math.min(0.95, Math.max(0, s.feather)));
     const x0 = Math.max(0, Math.floor(cx - R - 1));
     const x1 = Math.min(w - 1, Math.ceil(cx + R + 1));
@@ -47,10 +53,11 @@ export function applySpots(data: Float32Array, w: number, h: number, spots: Spot
     if (x1 < x0 || y1 < y0) continue;
 
     // Snapshot of the source area (source and target may overlap).
-    const sx0 = Math.max(0, Math.floor(x0 + ox - 1));
-    const sy0 = Math.max(0, Math.floor(y0 + oy - 1));
-    const sx1 = Math.min(w - 1, Math.ceil(x1 + ox + 1));
-    const sy1 = Math.min(h - 1, Math.ceil(y1 + oy + 1));
+    const margin = s.mode === "remove" ? Math.ceil(R * 0.3) + 2 : 1;
+    const sx0 = Math.max(0, Math.floor(x0 + ox - margin));
+    const sy0 = Math.max(0, Math.floor(y0 + oy - margin));
+    const sx1 = Math.min(w - 1, Math.ceil(x1 + ox + margin));
+    const sy1 = Math.min(h - 1, Math.ceil(y1 + oy + margin));
     const sw = sx1 - sx0 + 1;
     const sh = sy1 - sy0 + 1;
     if (sw < 2 || sh < 2) continue;
@@ -81,6 +88,34 @@ export function applySpots(data: Float32Array, w: number, h: number, spots: Spot
       }
     }
 
+    // remove: ring values around the target and around the source (same relative positions)
+    const ringPos: number[] = [];
+    const ringT: number[] = [];
+    const ringS: number[] = [];
+    if (s.mode === "remove") {
+      for (let k = 0; k < RING; k++) {
+        const a = (k / RING) * Math.PI * 2;
+        const t = [0, 0, 0];
+        const u = [0, 0, 0];
+        for (const rr of RING_R) {
+          const px = cx + Math.cos(a) * R * rr;
+          const py = cy + Math.sin(a) * R * rr;
+          sample(data, w, h, px, py, tmp);
+          srcAt(px, py, tmp2);
+          for (let c = 0; c < 3; c++) {
+            t[c] += tmp[c] / RING_R.length;
+            u[c] += tmp2[c] / RING_R.length;
+          }
+        }
+        ringPos.push(Math.cos(a) * R * 1.12, Math.sin(a) * R * 1.12);
+        ringT.push(...t);
+        ringS.push(...u);
+      }
+    }
+    const eps = (0.05 * R) ** 2;
+    const memT = [0, 0, 0];
+    const memS = [0, 0, 0];
+
     for (let y = y0; y <= y1; y++) {
       for (let x = x0; x <= x1; x++) {
         const dx = x + 0.5 - cx;
@@ -89,8 +124,29 @@ export function applySpots(data: Float32Array, w: number, h: number, spots: Spot
         if (dist >= R) continue;
         let m = dist <= inner ? 1 : 1 - (dist - inner) / (R - inner);
         m = m * m * (3 - 2 * m) * s.opacity;
-        srcAt(x + 0.5, y + 0.5, tmp);
-        if (s.mode === "heal") {
+        if (s.mode === "remove") srcAt(x, y, tmp);
+        else srcAt(x + 0.5, y + 0.5, tmp);
+        if (s.mode === "remove") {
+          let ws = 0;
+          memT.fill(0);
+          memS.fill(0);
+          for (let k = 0; k < RING; k++) {
+            const ex = dx - ringPos[k * 2];
+            const ey = dy - ringPos[k * 2 + 1];
+            const wk = 1 / (ex * ex + ey * ey + eps);
+            ws += wk;
+            for (let c = 0; c < 3; c++) {
+              memT[c] += ringT[k * 3 + c] * wk;
+              memS[c] += ringS[k * 3 + c] * wk;
+            }
+          }
+          for (let c = 0; c < 3; c++) {
+            const base = memT[c] / ws;
+            const lim = Math.max(0.004, base * 0.5);
+            const detail = Math.min(lim, Math.max(-lim, tmp[c] - memS[c] / ws));
+            tmp[c] = base + detail;
+          }
+        } else if (s.mode === "heal") {
           const a = (Math.atan2(dy, dx) / (Math.PI * 2) + 1) % 1;
           const f = a * SECTORS;
           const k0 = Math.floor(f) % SECTORS;

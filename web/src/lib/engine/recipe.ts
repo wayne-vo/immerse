@@ -17,7 +17,8 @@ export interface Spot {
   /** Where the patch is taken from (normalised like x/y). */
   sx: number;
   sy: number;
-  mode: "heal" | "clone";
+  /** remove: content-aware fill from the surroundings (source only adds texture), heal, clone */
+  mode: "remove" | "heal" | "clone";
   /** 0…1, soft edge share of the radius. */
   feather: number;
   opacity: number;
