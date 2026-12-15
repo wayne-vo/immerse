@@ -1,4 +1,5 @@
-import { getSettings } from "./db.js";
+import { uid } from "./context.js";
+import { getSettings, type Settings } from "./db.js";
 
 export class ImmichError extends Error {
   constructor(
@@ -9,15 +10,49 @@ export class ImmichError extends Error {
   }
 }
 
-function base() {
-  const s = getSettings();
-  if (!s.immichUrl || !s.apiKey) throw new ImmichError("Immich ist noch nicht eingerichtet (Einstellungen).", 412);
-  return { url: s.immichUrl.replace(/\/+$/, ""), key: s.apiKey };
+export const cleanUrl = (u: string) => u.trim().replace(/\/+$/, "").replace(/\/api$/, "");
+
+/** Whether a local address answered recently (checked at most once a minute per address). */
+const reach = new Map<string, { ok: boolean; at: number }>();
+
+async function ping(url: string, timeoutMs = 2500) {
+  try {
+    const res = await fetch(`${url}/api/server/ping`, { signal: AbortSignal.timeout(timeoutMs) });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The address the server uses for a user's Immich: the local one when it is set and answers (fast, no
+ * detour through the internet), otherwise the public one.
+ */
+export async function resolveBase(s: Settings): Promise<{ url: string; via: "local" | "public" }> {
+  const local = cleanUrl(s.immichLocalUrl);
+  if (local) {
+    const r = reach.get(local);
+    let ok = r?.ok;
+    if (!r || Date.now() - r.at > 60_000) {
+      ok = await ping(local);
+      reach.set(local, { ok, at: Date.now() });
+    }
+    if (ok) return { url: local, via: "local" };
+  }
+  return { url: cleanUrl(s.immichUrl), via: "public" };
+}
+
+async function base() {
+  const s = getSettings(uid());
+  if (!(s.immichUrl || s.immichLocalUrl) || !s.apiKey) throw new ImmichError("Immich ist noch nicht verbunden (Einstellungen).", 412);
+  const { url } = await resolveBase(s);
+  if (!url) throw new ImmichError("Immich-Adresse fehlt (Einstellungen).", 412);
+  return { url, key: s.apiKey };
 }
 
 /** Raw request against the Immich API (path without /api prefix). */
 export async function immichFetch(path: string, init: RequestInit = {}): Promise<Response> {
-  const { url, key } = base();
+  const { url, key } = await base();
   const headers = new Headers(init.headers);
   headers.set("x-api-key", key);
   if (!headers.has("accept")) headers.set("accept", "application/json");
@@ -25,6 +60,7 @@ export async function immichFetch(path: string, init: RequestInit = {}): Promise
   try {
     res = await fetch(`${url}/api${path}`, { ...init, headers });
   } catch (e) {
+    reach.clear();
     throw new ImmichError(`Immich nicht erreichbar: ${(e as Error).message}`, 502);
   }
   return res;

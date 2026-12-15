@@ -11,6 +11,7 @@ import path from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { TMP_DIR } from "./config.js";
+import { currentUser, runAs, uid, type User } from "./context.js";
 import { db, getSettings } from "./db.js";
 import { forget, originalFile } from "./develop.js";
 import { immichFetch, immichJson, type ImmichAlbum, type ImmichAsset } from "./immich.js";
@@ -21,6 +22,7 @@ export type JobState = "queued" | "running" | "done" | "error";
 
 export interface Job {
   id: number;
+  userId: number;
   assetId: string;
   fileName: string;
   state: JobState;
@@ -37,17 +39,22 @@ let nextId = 1;
 let running = false;
 
 export function listJobs() {
-  return jobs.slice(-200);
+  const me = uid();
+  return jobs.filter((j) => j.userId === me).slice(-200);
 }
 
+const owners = new Map<number, User>();
+
 export async function enqueue(assetId: string, jpeg: Uint8Array, fileName: string, recipe: string): Promise<Job> {
-  const existing = jobs.find((j) => j.assetId === assetId && (j.state === "queued" || j.state === "running"));
+  const user = currentUser();
+  const existing = jobs.find((j) => j.userId === user.id && j.assetId === assetId && (j.state === "queued" || j.state === "running"));
   if (existing) return existing;
-  const job: Job = { id: nextId++, assetId, fileName, state: "queued", step: "Wartet", createdAt: Date.now() };
+  const job: Job = { id: nextId++, userId: user.id, assetId, fileName, state: "queued", step: "Wartet", createdAt: Date.now() };
   const file = path.join(TMP_DIR, `final-${job.id}.jpg`);
   await fsp.writeFile(file, jpeg);
   files.set(job.id, file);
   recipes.set(job.id, recipe);
+  owners.set(job.id, user);
   jobs.push(job);
   void work();
   return job;
@@ -64,7 +71,7 @@ async function work() {
       if (!job) break;
       job.state = "running";
       try {
-        await finalizeOne(job);
+        await runAs(owners.get(job.id)!, () => finalizeOne(job));
         job.state = "done";
         job.step = "Fertig";
       } catch (e) {
@@ -76,6 +83,7 @@ async function work() {
         if (f) await fsp.rm(f, { force: true });
         files.delete(job.id);
         recipes.delete(job.id);
+        owners.delete(job.id);
       }
     }
   } finally {
@@ -86,7 +94,8 @@ async function work() {
 const jpgName = (name: string) => name.replace(/\.[^.]+$/, "") + ".jpg";
 
 async function finalizeOne(job: Job) {
-  const settings = getSettings();
+  const me = uid();
+  const settings = getSettings(me);
   const jpeg = files.get(job.id)!;
 
   job.step = "Lade Asset-Infos";
@@ -155,11 +164,11 @@ async function finalizeOne(job: Job) {
     trashed = 1;
   }
 
-  const recipe = recipes.get(job.id) ?? db.prepare("SELECT recipe FROM recipes WHERE asset_id = ?").get(asset.id)?.recipe ?? "{}";
+  const recipe = recipes.get(job.id) ?? db.prepare("SELECT recipe FROM recipes WHERE user_id = ? AND asset_id = ?").get(me, asset.id)?.recipe ?? "{}";
   db.prepare(
-    `INSERT INTO finalized (asset_id, new_asset_id, file_name, recipe, trashed, finalized_at) VALUES (?, ?, ?, ?, ?, ?)
-     ON CONFLICT(asset_id) DO UPDATE SET new_asset_id = excluded.new_asset_id, recipe = excluded.recipe, trashed = excluded.trashed, finalized_at = excluded.finalized_at`,
-  ).run(asset.id, created.id, asset.originalFileName, String(recipe), trashed, Date.now());
-  db.prepare("DELETE FROM recipes WHERE asset_id = ?").run(asset.id);
+    `INSERT INTO finalized (user_id, asset_id, new_asset_id, file_name, recipe, trashed, finalized_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(user_id, asset_id) DO UPDATE SET new_asset_id = excluded.new_asset_id, recipe = excluded.recipe, trashed = excluded.trashed, finalized_at = excluded.finalized_at`,
+  ).run(me, asset.id, created.id, asset.originalFileName, String(recipe), trashed, Date.now());
+  db.prepare("DELETE FROM recipes WHERE user_id = ? AND asset_id = ?").run(me, asset.id);
   if (trashed) await forget(asset.id);
 }

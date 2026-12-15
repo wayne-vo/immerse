@@ -23,7 +23,7 @@ Bis zum Finalisieren bleibt alles änderbar: pro Foto liegt nur ein Rezept (JSON
 
 ```
 Browser (React + WebGL2)          Immerse-Server (Node, Hono, SQLite)          Immich
-  Vorschau + Export rendern  ⇄    Rezepte, Presets, Anmeldung            ⇄     API (API-Key)
+  Vorschau + Export rendern  ⇄    Benutzer, Rezepte, Presets             ⇄     API (Schlüssel je Benutzer)
   Heilpinsel (CPU)                RAW-Entwicklung: LibRaw dcraw_emu
                                   Finalisieren: exiftool, Upload, Papierkorb
 ```
@@ -34,17 +34,43 @@ Browser (React + WebGL2)          Immerse-Server (Node, Hono, SQLite)          I
   Code, deshalb sieht das Ergebnis aus wie die Vorschau. Radien sind relativ zur Bildgröße.
 - Immich v3 kann die Datei eines Assets nicht ersetzen, deshalb wird das JPEG als neues Asset hochgeladen.
 
-## Betrieb
+## Installation (selbst hosten)
 
-Läuft als Docker-Stack auf CT 184 „immerse“ (`/opt/stacks/immerse`). Der Timer `immerse-deploy.timer`
-holt alle 2 Minuten `main`, baut das Image und startet es neu (`journalctl -u immerse-deploy`).
+Voraussetzungen: Docker mit Compose und ein laufendes [Immich](https://immich.app) ab Version 3.
 
-- Port 8184 (Reverse Proxy: https://immerse.intersphere.me, `client_max_body_size 0;`)
-- Daten in `./data`: `immerse.db` (Rezepte, Presets, Einstellungen, Sitzungen), `cache/` (entwickelte
-  RAWs, max. `CACHE_GB`), `thumbs/` (Vorschaubilder der bearbeiteten Fotos). Für das Backup reicht
-  `data/immerse.db` (und optional `data/thumbs`).
-- Beim ersten Aufruf aus dem Heimnetz wird ein Passwort festgelegt. Danach unter Einstellungen die
-  Immich-Adresse (intern, z. B. `http://192.168.178.174:2283`) und einen API-Schlüssel eintragen.
+```
+git clone https://github.com/wayne-vo/immerse.git
+cd immerse
+docker compose up -d --build
+```
+
+Danach `http://<server>:8184` öffnen:
+
+1. **Admin-Konto anlegen.** Der erste Aufruf einer frischen Installation legt das Administrator-Konto an.
+   Mach das direkt nach dem ersten Start, bevor Immerse aus dem Internet erreichbar ist.
+2. **Immich verbinden** (Einstellungen → Immich):
+   - **Immich-Adresse**: die Adresse, unter der du Immich im Browser öffnest, z. B. `https://fotos.example.com`
+   - **Lokale Adresse** (optional): z. B. `http://192.168.1.20:2283`, wenn Immerse und Immich im selben Netz
+     laufen. Immerse nimmt dann diese Adresse und weicht sonst auf die öffentliche aus.
+   - **API-Schlüssel**: in Immich unter Kontoeinstellungen → API-Schlüssel anlegen (Berechtigung „Alle“).
+3. **Weitere Benutzer** (optional, Einstellungen → Benutzer): Jeder Benutzer verbindet sein eigenes
+   Immich-Konto und hat eigene Bearbeitungen, Presets und Einstellungen.
+
+Konfiguration steht nur in der App. In `docker-compose.yml` lassen sich Port, Zeitzone (`TZ`) und die
+Größe des RAW-Zwischenspeichers (`CACHE_GB`) anpassen.
+
+**Aktualisieren:** `git pull && docker compose up -d --build`
+
+**Daten und Backup:** alles liegt in `./data`. `immerse.db` enthält Benutzer, Rezepte, Presets und
+Einstellungen (auch die Immich-API-Schlüssel, also vertraulich behandeln), `thumbs/` die Vorschaubilder
+der bearbeiteten Fotos, `cache/` die entwickelten RAWs (kann jederzeit gelöscht werden). Für ein Backup
+reichen `data/immerse.db` und `data/thumbs`.
+
+**Aus dem Internet erreichbar machen:** hinter einen Reverse Proxy mit HTTPS stellen. Uploads beim
+Finalisieren sind groß, deshalb das Upload-Limit aufheben (nginx: `client_max_body_size 0;`).
+
+**Upgrade von einer Version mit nur einem Passwort:** Das bisherige Passwort gehört jetzt zum Benutzer
+`admin`. Die Immich-Einstellungen, Rezepte und Presets werden diesem Benutzer zugeordnet.
 
 ## Entwicklung
 

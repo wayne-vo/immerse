@@ -5,7 +5,14 @@
   `web/src/index.css`, `components/ui.tsx`). Immer dunkel, Foto-Fläche fast neutral grau (`--canvas`).
 - Deploy: Push auf `main` → CT 184 baut innerhalb von 2 Minuten neu (immerse-deploy.timer). Kein CI nötig.
   PRs direkt mergen (Projektvorgabe).
-- Secrets nie ins Repo: Immich-URL und API-Key stehen in der App-Datenbank (`data/immerse.db`).
+- Secrets nie ins Repo: Immich-Adressen und API-Key stehen je Benutzer in der App-Datenbank (`user_settings`).
+- Öffentliches Repo, das jeder selbst hosten kann: keine persönlichen Adressen/Domains in Code, README oder
+  Platzhaltern. Konfiguration nur in der App, Compose bleibt generisch.
+- Mehrbenutzer: Rezepte, Presets, Finalisiert, Einstellungen und `thumbs/<userId>/` gehören einem Benutzer.
+  Im Server immer `uid()` aus `context.ts` verwenden (setzt die Auth-Middleware bzw. die Finalisieren-Queue).
+  Der erste Benutzer einer frischen Installation wird Admin (`/api/auth/setup`).
+- Immich-Adresse: öffentlich (`immichUrl`, Links + Fallback) und optional lokal (`immichLocalUrl`, bevorzugt,
+  wenn `/api/server/ping` antwortet).
 - Rendering muss in Vorschau und Export identisch bleiben: jede Bildänderung gehört in
   `web/src/lib/engine/renderer.ts` (Shader) bzw. `heal.ts`, nie nur in die Vorschau.
   Radien relativ zur Bildgröße (`fullLong`), nicht in festen Pixeln.

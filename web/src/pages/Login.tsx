@@ -6,7 +6,9 @@ export function Logo({ size = 28 }: { size?: number }) {
   return <img src="/icons/favicon.svg" width={size} height={size} alt="" className="rounded-[9px]" />;
 }
 
-export function Login({ setup, canSetup, onDone }: { setup: boolean; canSetup: boolean; onDone: () => void }) {
+/** Sign-in, or – on a fresh installation – creating the admin account. */
+export function Login({ setup, onDone }: { setup: boolean; onDone: () => void }) {
+  const [name, setName] = useState("");
   const [pw, setPw] = useState("");
   const [pw2, setPw2] = useState("");
   const [err, setErr] = useState("");
@@ -17,7 +19,7 @@ export function Login({ setup, canSetup, onDone }: { setup: boolean; canSetup: b
     if (setup && pw !== pw2) return setErr("Die Passwörter stimmen nicht überein.");
     setBusy(true);
     try {
-      await api(setup ? "/api/auth/setup" : "/api/auth/login", { method: "POST", json: { password: pw } });
+      await api(setup ? "/api/auth/setup" : "/api/auth/login", { method: "POST", json: { username: name, password: pw } });
       onDone();
     } catch (e) {
       setErr((e as Error).message);
@@ -25,6 +27,7 @@ export function Login({ setup, canSetup, onDone }: { setup: boolean; canSetup: b
       setBusy(false);
     }
   };
+  const ready = name.trim().length >= (setup ? 2 : 1) && pw.length >= (setup ? 8 : 1) && (!setup || pw2.length >= 8);
   return (
     <div className="flex h-full items-center justify-center p-6">
       <form onSubmit={submit} className="animate-fade-up w-full max-w-sm rounded-3xl border border-line bg-surface/80 p-7 shadow-float">
@@ -37,20 +40,35 @@ export function Login({ setup, canSetup, onDone }: { setup: boolean; canSetup: b
             <p className="text-[12px] text-muted">RAW-Entwicklung für Immich</p>
           </div>
         </div>
-        {setup && !canSetup ? (
-          <p className="text-[13px] text-muted">Immerse ist noch nicht eingerichtet. Die Ersteinrichtung (Passwort festlegen) geht nur aus dem Heimnetz.</p>
-        ) : (
-          <div className="space-y-3">
-            {setup && <p className="text-[13px] text-muted">Willkommen! Lege ein Passwort fest. Damit meldest du dich künftig an.</p>}
-            <Input type="password" autoFocus autoComplete={setup ? "new-password" : "current-password"} placeholder="Passwort" value={pw} onChange={(e) => setPw(e.target.value)} />
-            {setup && <Input type="password" autoComplete="new-password" placeholder="Passwort wiederholen" value={pw2} onChange={(e) => setPw2(e.target.value)} />}
-            {err && <p className="text-[12px] text-danger">{err}</p>}
-            <Button variant="primary" className="w-full" loading={busy} disabled={pw.length < (setup ? 8 : 1)}>
-              {setup ? "Passwort festlegen" : "Anmelden"}
-            </Button>
-            {setup && <p className="text-[11px] text-subtle">Mindestens 8 Zeichen.</p>}
-          </div>
-        )}
+        <div className="space-y-3">
+          {setup && (
+            <p className="text-[13px] text-muted">
+              Willkommen! Lege das Administrator-Konto an. Danach verbindest du in den Einstellungen dein Immich und kannst weitere Benutzer anlegen.
+            </p>
+          )}
+          <Input
+            autoFocus
+            autoComplete="username"
+            autoCapitalize="none"
+            spellCheck={false}
+            placeholder="Benutzername"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+          />
+          <Input
+            type="password"
+            autoComplete={setup ? "new-password" : "current-password"}
+            placeholder="Passwort"
+            value={pw}
+            onChange={(e) => setPw(e.target.value)}
+          />
+          {setup && <Input type="password" autoComplete="new-password" placeholder="Passwort wiederholen" value={pw2} onChange={(e) => setPw2(e.target.value)} />}
+          {err && <p className="text-[12px] text-danger">{err}</p>}
+          <Button variant="primary" className="w-full" loading={busy} disabled={!ready}>
+            {setup ? "Admin-Konto anlegen" : "Anmelden"}
+          </Button>
+          {setup && <p className="text-[11px] text-subtle">Passwort mit mindestens 8 Zeichen.</p>}
+        </div>
       </form>
     </div>
   );

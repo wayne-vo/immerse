@@ -70,8 +70,10 @@ export interface Preset {
 }
 
 export interface Settings {
+  /** Public address of Immich (links, fallback). */
   immichUrl: string;
-  immichPublicUrl: string;
+  /** Optional address in the home network, preferred by the server. */
+  immichLocalUrl: string;
   hasApiKey: boolean;
   jpegQuality: number;
   trashOriginal: boolean;
@@ -82,8 +84,26 @@ export interface Status {
   ok?: boolean;
   version?: string;
   user?: string;
+  via?: "local" | "public";
   error?: string;
   cache?: { bytes: number; limit: number };
+}
+
+export interface User {
+  id: number;
+  username: string;
+  isAdmin: boolean;
+}
+
+export interface AuthState {
+  setup: boolean;
+  loggedIn: boolean;
+  user: User | null;
+}
+
+export interface UserListItem extends User {
+  createdAt: number;
+  immich: boolean;
 }
 
 export interface Job {

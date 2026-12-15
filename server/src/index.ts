@@ -7,10 +7,11 @@ import { Hono, type Context } from "hono";
 import { compress } from "hono/compress";
 import { authRoutes, requireAuth } from "./auth.js";
 import { DATA_DIR, PORT, VERSION } from "./config.js";
+import { uid } from "./context.js";
 import { db, getSettings, saveSettings, type Settings } from "./db.js";
 import { cacheUsage, developed, type DevelopSize } from "./develop.js";
 import { enqueue, listJobs } from "./finalize.js";
-import { immichFetch, immichJson, ImmichError, isRawName, isWebImage, type ImmichAlbum, type ImmichAsset } from "./immich.js";
+import { cleanUrl, immichFetch, immichJson, ImmichError, resolveBase, isRawName, isWebImage, type ImmichAlbum, type ImmichAsset } from "./immich.js";
 
 const app = new Hono();
 
@@ -38,29 +39,43 @@ function publicSettings(s: Settings) {
   return { ...rest, hasApiKey: !!apiKey };
 }
 
-app.get("/api/settings", (c) => c.json(publicSettings(getSettings())));
+app.get("/api/settings", (c) => c.json(publicSettings(getSettings(uid()))));
 
 app.put("/api/settings", async (c) => {
-  const body = (await c.req.json()) as Partial<Settings>;
+  const body = (await c.req.json()) as Partial<Settings> & { disconnect?: boolean };
   const patch: Partial<Settings> = {};
-  if (typeof body.immichUrl === "string") patch.immichUrl = body.immichUrl.trim().replace(/\/+$/, "").replace(/\/api$/, "");
-  if (typeof body.immichPublicUrl === "string") patch.immichPublicUrl = body.immichPublicUrl.trim().replace(/\/+$/, "");
+  if (body.disconnect) patch.apiKey = "";
+  for (const k of ["immichUrl", "immichLocalUrl"] as const) {
+    const v = body[k];
+    if (typeof v !== "string") continue;
+    const url = cleanUrl(v);
+    if (url && !/^https?:\/\/[^\s/]+/i.test(url)) return c.json({ error: "Adresse muss mit http:// oder https:// beginnen" }, 400);
+    patch[k] = url;
+  }
   if (typeof body.apiKey === "string" && body.apiKey.trim()) patch.apiKey = body.apiKey.trim();
   if (typeof body.jpegQuality === "number") patch.jpegQuality = Math.min(100, Math.max(50, Math.round(body.jpegQuality)));
   if (typeof body.trashOriginal === "boolean") patch.trashOriginal = body.trashOriginal;
-  saveSettings(patch);
-  return c.json(publicSettings(getSettings()));
+  saveSettings(uid(), patch);
+  return c.json(publicSettings(getSettings(uid())));
 });
 
 app.get("/api/status", async (c) => {
-  const s = getSettings();
-  if (!s.immichUrl || !s.apiKey) return c.json({ configured: false });
+  const s = getSettings(uid());
+  if (!(s.immichUrl || s.immichLocalUrl) || !s.apiKey) return c.json({ configured: false });
   try {
     const [version, user] = await Promise.all([
       immichJson<{ major: number; minor: number; patch: number }>("/server/version"),
       immichJson<{ name: string; email: string }>("/users/me"),
     ]);
-    return c.json({ configured: true, ok: true, version: `${version.major}.${version.minor}.${version.patch}`, user: user.name || user.email, cache: await cacheUsage() });
+    const { via } = await resolveBase(s);
+    return c.json({
+      configured: true,
+      ok: true,
+      version: `${version.major}.${version.minor}.${version.patch}`,
+      user: user.name || user.email,
+      via,
+      cache: await cacheUsage(),
+    });
   } catch (e) {
     return c.json({ configured: true, ok: false, error: (e as Error).message });
   }
@@ -112,7 +127,9 @@ function toLib(a: ImmichAsset, edited: Map<string, number>): LibAsset {
 function editedMap(ids: string[]) {
   const m = new Map<string, number>();
   if (!ids.length) return m;
-  const rows = db.prepare(`SELECT asset_id, updated_at FROM recipes WHERE asset_id IN (${ids.map(() => "?").join(",")})`).all(...ids) as {
+  const rows = db
+    .prepare(`SELECT asset_id, updated_at FROM recipes WHERE user_id = ? AND asset_id IN (${ids.map(() => "?").join(",")})`)
+    .all(uid(), ...ids) as {
     asset_id: string;
     updated_at: number;
   }[];
@@ -124,7 +141,7 @@ app.post("/api/assets/search", async (c) => {
   const q = (await c.req.json()) as { albumId?: string; month?: string; page?: number; edited?: boolean; favorite?: boolean };
   if (q.edited) {
     // Everything with a recipe, newest edit first.
-    const rows = db.prepare("SELECT asset_id FROM recipes ORDER BY updated_at DESC LIMIT 1000").all() as { asset_id: string }[];
+    const rows = db.prepare("SELECT asset_id FROM recipes WHERE user_id = ? ORDER BY updated_at DESC LIMIT 1000").all(uid()) as { asset_id: string }[];
     const ids = rows.map((r) => r.asset_id);
     const assets = (await Promise.all(ids.map((id) => immichJson<ImmichAsset>(`/assets/${id}`).catch(() => null)))).filter(
       (a): a is ImmichAsset => !!a && !a.isTrashed,
@@ -155,7 +172,7 @@ app.post("/api/assets/search", async (c) => {
 app.get("/api/assets/:id/info", async (c) => {
   const a = await immichJson<ImmichAsset>(`/assets/${c.req.param("id")}`);
   const e = a.exifInfo ?? {};
-  const s = getSettings();
+  const s = getSettings(uid());
   return c.json({
     ...toLib(a, editedMap([a.id])),
     camera: [e.make, e.model].filter(Boolean).join(" ") || null,
@@ -164,7 +181,7 @@ app.get("/api/assets/:id/info", async (c) => {
     exposureTime: e.exposureTime ?? null,
     iso: e.iso ?? null,
     focalLength: e.focalLength ?? null,
-    immichLink: s.immichPublicUrl ? `${s.immichPublicUrl}/photos/${a.id}` : null,
+    immichLink: s.immichUrl ? `${s.immichUrl}/photos/${a.id}` : null,
   });
 });
 
@@ -216,19 +233,19 @@ app.get("/api/assets/:id/source", async (c) => {
 const GROUPS = ["wb", "basic", "curve", "hsl", "detail", "effects", "geo", "spots"] as const;
 
 function readRecipe(id: string): Record<string, unknown> | null {
-  const row = db.prepare("SELECT recipe FROM recipes WHERE asset_id = ?").get(id) as { recipe: string } | undefined;
+  const row = db.prepare("SELECT recipe FROM recipes WHERE user_id = ? AND asset_id = ?").get(uid(), id) as { recipe: string } | undefined;
   return row ? (JSON.parse(row.recipe) as Record<string, unknown>) : null;
 }
 
 function writeRecipe(id: string, recipe: Record<string, unknown> | null, fileName?: string) {
   if (!recipe || !Object.keys(recipe).some((k) => (GROUPS as readonly string[]).includes(k))) {
-    db.prepare("DELETE FROM recipes WHERE asset_id = ?").run(id);
+    db.prepare("DELETE FROM recipes WHERE user_id = ? AND asset_id = ?").run(uid(), id);
     return;
   }
   db.prepare(
-    `INSERT INTO recipes (asset_id, recipe, file_name, updated_at) VALUES (?, ?, ?, ?)
-     ON CONFLICT(asset_id) DO UPDATE SET recipe = excluded.recipe, file_name = COALESCE(excluded.file_name, recipes.file_name), updated_at = excluded.updated_at`,
-  ).run(id, JSON.stringify(recipe), fileName ?? null, Date.now());
+    `INSERT INTO recipes (user_id, asset_id, recipe, file_name, updated_at) VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT(user_id, asset_id) DO UPDATE SET recipe = excluded.recipe, file_name = COALESCE(excluded.file_name, recipes.file_name), updated_at = excluded.updated_at`,
+  ).run(uid(), id, JSON.stringify(recipe), fileName ?? null, Date.now());
 }
 
 app.post("/api/recipes/query", async (c) => {
@@ -245,10 +262,11 @@ app.get("/api/recipes/:id", (c) => c.json({ recipe: readRecipe(c.req.param("id")
 
 /** Small JPEG of the edited look, rendered by the browser, shown in the library grid. */
 const THUMB_DIR = path.join(DATA_DIR, "thumbs");
-fs.mkdirSync(THUMB_DIR, { recursive: true });
 const thumbFile = (id: string) => {
   if (!/^[0-9a-f-]{36}$/i.test(id)) throw new ImmichError("Ungültige Asset-ID", 400);
-  return path.join(THUMB_DIR, `${id.toLowerCase()}.jpg`);
+  const dir = path.join(THUMB_DIR, String(uid()));
+  fs.mkdirSync(dir, { recursive: true });
+  return path.join(dir, `${id.toLowerCase()}.jpg`);
 };
 
 app.put("/api/recipes/:id/thumb", async (c) => {
@@ -295,7 +313,7 @@ app.post("/api/recipes/apply", async (c) => {
 app.post("/api/recipes/reset", async (c) => {
   const { ids } = (await c.req.json()) as { ids: string[] };
   for (const id of ids) {
-    db.prepare("DELETE FROM recipes WHERE asset_id = ?").run(id);
+    db.prepare("DELETE FROM recipes WHERE user_id = ? AND asset_id = ?").run(uid(), id);
     fs.rmSync(thumbFile(id), { force: true });
   }
   return c.json({ ok: true });
@@ -304,26 +322,27 @@ app.post("/api/recipes/reset", async (c) => {
 // ---- Presets --------------------------------------------------------------------------
 
 app.get("/api/presets", (c) => {
-  const rows = db.prepare("SELECT id, name, recipe FROM presets ORDER BY name COLLATE NOCASE").all() as { id: number; name: string; recipe: string }[];
+  const rows = db.prepare("SELECT id, name, recipe FROM presets WHERE user_id = ? ORDER BY name COLLATE NOCASE").all(uid()) as { id: number; name: string; recipe: string }[];
   return c.json(rows.map((r) => ({ id: r.id, name: r.name, recipe: JSON.parse(r.recipe) })));
 });
 
 app.post("/api/presets", async (c) => {
   const { name, recipe } = (await c.req.json()) as { name: string; recipe: unknown };
   if (!name?.trim()) return c.json({ error: "Name fehlt" }, 400);
-  const r = db.prepare("INSERT INTO presets (name, recipe, created_at) VALUES (?, ?, ?)").run(name.trim(), JSON.stringify(recipe), Date.now());
+  const r = db.prepare("INSERT INTO presets (user_id, name, recipe, created_at) VALUES (?, ?, ?, ?)").run(uid(), name.trim(), JSON.stringify(recipe), Date.now());
   return c.json({ id: Number(r.lastInsertRowid) });
 });
 
 app.put("/api/presets/:id", async (c) => {
   const { name, recipe } = (await c.req.json()) as { name?: string; recipe?: unknown };
-  if (name?.trim()) db.prepare("UPDATE presets SET name = ? WHERE id = ?").run(name.trim(), Number(c.req.param("id")));
-  if (recipe) db.prepare("UPDATE presets SET recipe = ? WHERE id = ?").run(JSON.stringify(recipe), Number(c.req.param("id")));
+  const id = Number(c.req.param("id"));
+  if (name?.trim()) db.prepare("UPDATE presets SET name = ? WHERE id = ? AND user_id = ?").run(name.trim(), id, uid());
+  if (recipe) db.prepare("UPDATE presets SET recipe = ? WHERE id = ? AND user_id = ?").run(JSON.stringify(recipe), id, uid());
   return c.json({ ok: true });
 });
 
 app.delete("/api/presets/:id", (c) => {
-  db.prepare("DELETE FROM presets WHERE id = ?").run(Number(c.req.param("id")));
+  db.prepare("DELETE FROM presets WHERE id = ? AND user_id = ?").run(Number(c.req.param("id")), uid());
   return c.json({ ok: true });
 });
 
@@ -342,7 +361,9 @@ app.post("/api/finalize/:id", async (c) => {
 app.get("/api/finalize/jobs", (c) => c.json(listJobs()));
 
 app.get("/api/finalized", (c) => {
-  const rows = db.prepare("SELECT asset_id, new_asset_id, file_name, trashed, finalized_at FROM finalized ORDER BY finalized_at DESC LIMIT 500").all();
+  const rows = db
+    .prepare("SELECT asset_id, new_asset_id, file_name, trashed, finalized_at FROM finalized WHERE user_id = ? ORDER BY finalized_at DESC LIMIT 500")
+    .all(uid());
   return c.json(rows);
 });
 
