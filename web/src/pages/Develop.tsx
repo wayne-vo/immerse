@@ -49,6 +49,8 @@ import { CropOverlay, cropForAspect, fitCrop } from "../components/develop/CropO
 import { HealOverlay } from "../components/develop/HealOverlay";
 
 const PREVIEW_EDGE = 3200;
+/** Full resolution for 1:1 and retouching, capped by what the device can hold (linear floats + GPU copies). */
+const FULL_EDGE = { phone: 4096, tablet: 6144, desktop: 16384 } as const;
 
 type Tool = "none" | "crop" | "heal";
 
@@ -91,6 +93,8 @@ export function Develop() {
   const [history, setHistory] = useState<HistEntry[]>([]);
   const [hIndex, setHIndex] = useState(0);
   const [src, setSrc] = useState<Source | null>(null);
+  // full-resolution source: loaded in the background when zooming past 1:1 or retouching
+  const [hiRes, setHiRes] = useState<{ state: "idle" | "loading" | "done"; p: number; src: Source | null }>({ state: "idle", p: 0, src: null });
   const [loading, setLoading] = useState<{ p: number; text: string } | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [tool, setTool] = useState<Tool>("none");
@@ -230,6 +234,7 @@ export function Develop() {
     setTool("none");
     setSelSpot(-1);
     setSrc(null);
+    setHiRes({ state: "idle", p: 0, src: null });
     setHist(null);
     setLoadError(null);
     setLoading({ p: 0, text: "Lade Einstellungen" });
@@ -305,10 +310,39 @@ export function Develop() {
   const css = out ? { w: Math.max(1, Math.round(out.w * scale)), h: Math.max(1, Math.round(out.h * scale)) } : null;
   // up to 4 device pixels per source pixel; "1:1" = one device pixel per source pixel
   const maxZ = Math.max(2, 4 / (scale * dpr));
-  const oneToOne = Math.min(maxZ, Math.max(2, 1 / (scale * dpr)));
+  // "1:1" means the original's pixels; the editing copy may be smaller until the full resolution is loaded
+  const origLong = Math.max(info?.width ?? 0, info?.height ?? 0, (src?.reduced ? 2 : 1) * Math.max(src?.w ?? 0, src?.h ?? 0));
+  const toFull = src?.reduced ? Math.min(origLong, FULL_EDGE[layout]) / Math.max(src.w, src.h) : 1;
+  const oneToOne = Math.min(maxZ, Math.max(2, toFull / (scale * dpr)));
   const zoomed = zv.s > 1.01;
   // render resolution follows the zoom in powers of two, so a pinch does not re-render every frame
   const renderZ = Math.min(2 ** Math.ceil(Math.log2(Math.max(1, zv.s) - 1e-6)), 2 ** Math.ceil(Math.log2(maxZ)));
+  // full resolution: past 1:1 of the editing copy, or for retouching (so AI fills and spots are computed sharp)
+  const wantFull = !!src?.reduced && (tool === "heal" || zv.s * scale * dpr > 0.75);
+  const hiResCtrl = useRef<AbortController | null>(null);
+  useEffect(() => () => hiResCtrl.current?.abort(), [id]);
+  useEffect(() => {
+    if (!wantFull || hiRes.state !== "idle" || !id) return;
+    // keeps loading when zooming out again; only a new photo cancels it
+    const ctrl = new AbortController();
+    hiResCtrl.current = ctrl;
+    setHiRes({ state: "loading", p: 0, src: null });
+    const edge = Math.min(FULL_EDGE[layout], renRef.current?.maxTexture ?? 8192);
+    loadSource(id, "full", edge, ctrl.signal, (p) => !ctrl.signal.aborted && setHiRes((h) => (h.state === "loading" ? { ...h, p } : h)))
+      .then((s) => !ctrl.signal.aborted && setHiRes({ state: "done", p: 1, src: s }))
+      .catch((e) => {
+        if (ctrl.signal.aborted) return;
+        setHiRes({ state: "done", p: 1, src: null });
+        toast(`Volle Auflösung nicht geladen: ${(e as Error).message}`, "error");
+      });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wantFull, id, hiRes.state]);
+  // swap it in once no AI selection (made on the current pixels) is in progress
+  const aiPending = aiSel.strokes.length > 0 || aiSel.clicks.length > 0 || !!aiBusy;
+  useEffect(() => {
+    if (hiRes.src && src && hiRes.src.id === src.id && hiRes.src !== src && !aiPending) setSrc(hiRes.src);
+  }, [hiRes.src, src, aiPending]);
+
   const clampZ = (s: number, x: number, y: number) => {
     s = Math.min(maxZ, Math.max(1, s));
     if (!css) return { s, x: 0, y: 0 };
@@ -895,6 +929,12 @@ export function Develop() {
             </div>
           )}
           {loadError && <div className="rounded-xl bg-danger-soft px-4 py-2 text-[12px] text-danger">{loadError}</div>}
+        </div>
+      )}
+      {hiRes.state === "loading" && !aiBusy && (
+        <div className="glass pointer-events-none absolute top-4 left-1/2 flex -translate-x-1/2 items-center gap-2 rounded-full border border-line px-3 py-1 text-[12px] text-muted">
+          <Loader2 className="size-3.5 animate-spin" />
+          Volle Auflösung{hiRes.p > 0 && ` ${Math.round(hiRes.p * 100)} %`}
         </div>
       )}
       {aiBusy && (

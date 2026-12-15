@@ -11,6 +11,9 @@
   Zweierpotenzen mit (`renderZ`, max. Quellauflösung). Overlays darin rechnen über `getBoundingClientRect` zurück und
   teilen Strichstärken durch den Zoom. Zwei Finger werden in der Capture-Phase abgefangen; Touch-Punkte beim
   Reparieren erst beim Loslassen setzen, damit ein Pinch sie verwerfen kann.
+- Volle Auflösung: Entwickeln lädt zuerst die Bearbeitungskopie (`PREVIEW_EDGE` 3200, RAW halb), beim Zoomen über
+  1:1 oder im Werkzeug Reparieren lädt es `size=full` im Hintergrund nach (`FULL_EDGE` je Layout: Telefon 4096,
+  Tablet 6144) und tauscht die Quelle, sobald keine KI-Auswahl offen ist. Doppeltippen/„1:1“ = Pixel des Originals.
 - Bereichsreparatur-Modi (`heal.ts`): remove (Standard, „Entfernen“: Füllung aus dem Ring + nur Feinstruktur der
   Quelle, ganzzahliger Versatz), heal, clone, ai. Bestehende Modi nicht verändern (gespeicherte Rezepte).
 - KI-Retusche (`server/src/ai.ts`, `web/src/lib/ai.ts`): optionaler Container `iopaint/` (Compose-Profil `ai`,
@@ -19,8 +22,9 @@
   `applySpots` setzt ihn in Vorschau und Export identisch ein. Ohne erreichbares IOPaint blendet die App „KI“ aus.
   Maßstab für LaMa nach der Dicke des Lochs (2 × größte Randentfernung ≤ `HOLE_EDGE` = 160 Modellpixel), nicht
   nach seiner Länge: dünne Objekte (Stangen, Kabel) in voller Auflösung, dicke verkleinert (sonst Schlieren),
-  dann Feinstruktur aus der Umgebung übertragen (`transferDetail`: Blöcke nach Tiefpass-Ähnlichkeit, nahe und
-  zusammenhängende Quellen bevorzugt, Wiederholung bestraft); nur ohne Quelle glätten + Korn (`soften`/`addGrain`). Lange Objekte in Zellen
+  dann Blockmuster glätten (`soften`) und Korn passend zur Umgebung (`addGrain`). Getestet und verworfen:
+  Feinstruktur aus der Umgebung kopieren (punktig, sichtbar), MAT (Farbpunkte, erfindet Objekte, >2,5 GB bei
+  1024 px), ZITS (verschmiert, 37 s), MI-GAN (Artefakte). LaMa ist auf CPU das beste Modell. Lange Objekte in Zellen
   (`CELL` 512 px, Eingabe ≤ `TILE_MAX` 1024), bereits gefüllte Zellen dienen als Kontext. Kontext = 2 × Dicke.
   SAM-Masken werden geglättet und um ~2 SAM-Pixel erweitert. Patches alpha-gewichtet einsetzen (heal.ts).
 - Deploy: Push auf `main` → CT 184 baut innerhalb von 2 Minuten neu (immerse-deploy.timer). Kein CI nötig.
