@@ -1,0 +1,704 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import {
+  ArrowLeft,
+  Crop,
+  FlipHorizontal2,
+  Loader2,
+  Redo2,
+  RotateCcw,
+  RotateCw,
+  SplitSquareHorizontal,
+  Undo2,
+  Bandage,
+  ZoomIn,
+  Trash2,
+} from "lucide-react";
+import { api, saveRecipe, thumbUrl, type AssetInfo } from "../lib/api";
+import { applyToMany, copySettings, DEFAULT_COPY_GROUPS, fetchRecipes, pasteSettings } from "../lib/actions";
+import { autoSource, applySpots } from "../lib/engine/heal";
+import { compact, DEF, full, GROUPS, isEdited, type Full, type Geo, type Spot } from "../lib/engine/recipe";
+import { Renderer } from "../lib/engine/renderer";
+import { loadSource, type Source } from "../lib/engine/source";
+import { getState, selectClick, setState, targets, useApp, visibleAssets } from "../lib/store";
+import { BulkSection, PresetList, presetGroups } from "../components/QuickPanel";
+import { Thumb } from "../components/Thumb";
+import { Button, cn, IconButton, Section, Slider, toast } from "../components/ui";
+import { Histogram, type Hist } from "../components/develop/Histogram";
+import { BasicPanel, CurvePanel, DetailPanel, EffectsPanel, HslPanel } from "../components/develop/Panels";
+import { CropOverlay, cropForAspect, fitCrop } from "../components/develop/CropOverlay";
+import { HealOverlay } from "../components/develop/HealOverlay";
+
+const PREVIEW_EDGE = 3200;
+
+type Tool = "none" | "crop" | "heal";
+
+interface HistEntry {
+  label: string;
+  r: Full;
+}
+
+const ASPECTS: [string, number][] = [
+  ["Original", -1],
+  ["Frei", 0],
+  ["1 : 1", 1],
+  ["4 : 5", 4 / 5],
+  ["5 : 4", 5 / 4],
+  ["3 : 2", 3 / 2],
+  ["2 : 3", 2 / 3],
+  ["16 : 9", 16 / 9],
+];
+
+export function Develop() {
+  const id = useApp((s) => s.current);
+  const assets = useApp((s) => s.assets);
+  const asset = useMemo(() => assets.find((a) => a.id === id) ?? null, [assets, id]);
+
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const viewRef = useRef<HTMLDivElement>(null);
+  const renRef = useRef<Renderer | null>(null);
+  const [engineError, setEngineError] = useState<string | null>(null);
+
+  const [r, setR] = useState<Full>(full(null));
+  const rRef = useRef(r);
+  rRef.current = r;
+  const [history, setHistory] = useState<HistEntry[]>([]);
+  const [hIndex, setHIndex] = useState(0);
+  const [src, setSrc] = useState<Source | null>(null);
+  const [loading, setLoading] = useState<{ p: number; text: string } | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [tool, setTool] = useState<Tool>("none");
+  const [before, setBefore] = useState(false);
+  const [zoom, setZoom] = useState<"fit" | "1:1">("fit");
+  const [view, setView] = useState({ w: 800, h: 600 });
+  const [hist, setHist] = useState<Hist>(null);
+  const [brush, setBrush] = useState({ r: 0.012, mode: "heal" as Spot["mode"], feather: 0.5 });
+  const [selSpot, setSelSpot] = useState(-1);
+  const [spotsKey, setSpotsKey] = useState("");
+
+  const { data: info } = useQuery({ queryKey: ["info", id], queryFn: () => api<AssetInfo>(`/api/assets/${id}/info`), enabled: !!id });
+
+  // ---- engine ---------------------------------------------------------------------------
+  useEffect(() => {
+    try {
+      renRef.current = new Renderer(canvasRef.current!);
+    } catch (e) {
+      setEngineError((e as Error).message);
+    }
+    return () => {
+      renRef.current?.dispose();
+      renRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    const el = viewRef.current!;
+    const ro = new ResizeObserver(() => setView({ w: el.clientWidth, h: el.clientHeight }));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  // ---- saving ---------------------------------------------------------------------------
+  const pending = useRef<{ id: string; r: Full; name: string } | null>(null);
+  const saveTimer = useRef<number>(0);
+  const thumbTimer = useRef<number>(0);
+
+  const flush = useCallback(async () => {
+    window.clearTimeout(saveTimer.current);
+    const p = pending.current;
+    pending.current = null;
+    if (!p) return;
+    const rec = compact(p.r);
+    try {
+      await saveRecipe(p.id, isEdited(rec) ? rec : null, p.name);
+      setState((s) => ({ assets: s.assets.map((a) => (a.id === p.id ? { ...a, edited: isEdited(rec) ? Date.now() : null } : a)) }));
+    } catch (e) {
+      toast(`Speichern fehlgeschlagen: ${(e as Error).message}`, "error");
+    }
+  }, []);
+
+  const uploadThumb = useCallback((assetId: string) => {
+    window.clearTimeout(thumbTimer.current);
+    thumbTimer.current = window.setTimeout(async () => {
+      const cv = canvasRef.current;
+      if (!cv || getState().current !== assetId) return;
+      const s = Math.min(1, 640 / Math.max(cv.width, cv.height));
+      const t = document.createElement("canvas");
+      t.width = Math.round(cv.width * s);
+      t.height = Math.round(cv.height * s);
+      t.getContext("2d")!.drawImage(cv, 0, 0, t.width, t.height);
+      t.toBlob((b) => b && void fetch(`/api/recipes/${assetId}/thumb`, { method: "PUT", body: b, headers: { "content-type": "image/jpeg" } }), "image/jpeg", 0.85);
+    }, 1200);
+  }, []);
+
+  const schedule = useCallback(
+    (next: Full) => {
+      if (!id || !asset) return;
+      pending.current = { id, r: next, name: asset.name };
+      window.clearTimeout(saveTimer.current);
+      saveTimer.current = window.setTimeout(() => void flush(), 500);
+    },
+    [id, asset, flush],
+  );
+
+  const commit = useCallback(
+    (label: string, next?: Full) => {
+      const n = next ?? rRef.current;
+      setR(n);
+      setHistory((h) => [...h.slice(0, hIndex + 1), { label, r: n }]);
+      setHIndex((i) => i + 1);
+      schedule(n);
+    },
+    [hIndex, schedule],
+  );
+
+  const jump = (i: number) => {
+    const e = history[i];
+    if (!e) return;
+    setHIndex(i);
+    setR(e.r);
+    schedule(e.r);
+  };
+
+  // ---- load photo -----------------------------------------------------------------------
+  useEffect(() => {
+    if (!id) return;
+    const ctrl = new AbortController();
+    void flush();
+    setTool("none");
+    setSelSpot(-1);
+    setSrc(null);
+    setHist(null);
+    setLoadError(null);
+    setLoading({ p: 0, text: "Lade Einstellungen" });
+    (async () => {
+      try {
+        const rec = (await api<{ recipe: Record<string, unknown> | null }>(`/api/recipes/${id}`)).recipe;
+        if (ctrl.signal.aborted) return;
+        const f = full(rec);
+        setR(f);
+        setHistory([{ label: rec ? "Gespeicherter Stand" : "Import", r: f }]);
+        setHIndex(0);
+        const a = getState().assets.find((x) => x.id === id);
+        setLoading({ p: 0, text: a?.raw ? "Entwickle RAW" : "Lade Bild" });
+        const s = await loadSource(id, "half", PREVIEW_EDGE, ctrl.signal, (p) => setLoading({ p, text: "Übertrage" }));
+        if (ctrl.signal.aborted) return;
+        setSrc(s);
+        setLoading(null);
+      } catch (e) {
+        if (ctrl.signal.aborted) return;
+        setLoading(null);
+        setLoadError((e as Error).message);
+      }
+    })();
+    return () => ctrl.abort();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id]);
+
+  // upload source + spots
+  useEffect(() => {
+    const ren = renRef.current;
+    if (!ren || !src) return;
+    const key = JSON.stringify(r.spots);
+    if (ren.source === src && key === spotsKey) return;
+    let data = src.data;
+    if (r.spots.length) {
+      data = new Float32Array(src.data);
+      applySpots(data, src.w, src.h, r.spots);
+    }
+    try {
+      ren.setSource(src, data);
+      setSpotsKey(key);
+    } catch (e) {
+      setEngineError((e as Error).message);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [src, r.spots]);
+
+  // ---- render ---------------------------------------------------------------------------
+  const dpr = window.devicePixelRatio || 1;
+  const frame = tool === "crop";
+  const out = src && renRef.current?.source ? renRef.current.outputSize(r, frame) : null;
+  const pad = 32;
+  const fitScale = out ? Math.min((view.w - pad * 2) / out.w, (view.h - pad * 2) / out.h) : 1;
+  const scale = zoom === "1:1" && tool === "none" ? 1 / dpr : Math.min(fitScale, 4 / dpr);
+  const css = out ? { w: Math.max(1, Math.round(out.w * scale)), h: Math.max(1, Math.round(out.h * scale)) } : null;
+
+  const histTimer = useRef(0);
+  useEffect(() => {
+    const ren = renRef.current;
+    if (!ren || !src || !css || ren.source !== src) return;
+    const raf = requestAnimationFrame(() => {
+      const bw = Math.min(Math.round(css.w * dpr), out!.w);
+      const bh = Math.max(1, Math.round((bw * css.h) / css.w));
+      try {
+        ren.render(r, { width: bw, height: bh, before, frame, fullLong: Math.max(info?.width ?? src.w * 2, info?.height ?? src.h * 2, src.w, src.h) });
+      } catch (e) {
+        setEngineError((e as Error).message);
+      }
+      window.clearTimeout(histTimer.current);
+      histTimer.current = window.setTimeout(() => setHist(ren.histogram()), 120);
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [r, before, frame, css?.w, css?.h, src, spotsKey, info, dpr, out]);
+
+  // thumbnail after edits (not in crop mode / before view)
+  const lastSaved = useRef("");
+  useEffect(() => {
+    if (!id || !src || tool === "crop" || before || hIndex === 0) return;
+    const key = JSON.stringify(r);
+    if (key === lastSaved.current) return;
+    lastSaved.current = key;
+    uploadThumb(id);
+  }, [r, id, src, tool, before, hIndex, uploadThumb]);
+
+  // ---- actions --------------------------------------------------------------------------
+  const vis = useApp(visibleAssets);
+  const idx = vis.findIndex((a) => a.id === id);
+  const go = (d: number) => {
+    const n = vis[idx + d];
+    if (n) setState({ current: n.id, selection: [n.id], anchor: n.id });
+  };
+
+  const auto = () => {
+    if (!hist) return;
+    let sum = 0;
+    let n = 0;
+    for (let i = 0; i < 256; i++) {
+      const c = hist.r[i] + hist.g[i] + hist.b[i];
+      sum += i * c;
+      n += c;
+    }
+    const mean = sum / Math.max(1, n) / 255;
+    const ev = Math.max(-3, Math.min(3, Math.log2(Math.pow(0.45 / Math.max(0.02, mean), 2.2)) * 0.8));
+    const hi = (hist.r[255] + hist.g[255] + hist.b[255]) / Math.max(1, n);
+    const next: Full = {
+      ...r,
+      basic: {
+        ...r.basic,
+        exposure: Math.round((r.basic.exposure + ev) * 100) / 100,
+        highlights: hi > 0.002 ? -40 : -15,
+        shadows: mean < 0.35 ? 25 : 10,
+        whites: 8,
+        blacks: -6,
+        vibrance: Math.max(r.basic.vibrance, 10),
+      },
+    };
+    commit("Automatisch", next);
+  };
+
+  const previous = async () => {
+    const prev = vis[idx - 1];
+    if (!prev || !id) return;
+    const rec = (await fetchRecipes([prev.id]))[prev.id] ?? {};
+    const f = full(rec);
+    const next: Full = { ...f, geo: r.geo, spots: r.spots };
+    commit("Vorherige Einstellungen", next);
+  };
+
+  const setGeo = (g: Geo, label?: string) => {
+    const next = { ...r, geo: g };
+    if (label) commit(label, next);
+    else setR(next);
+  };
+
+  // keyboard
+  useEffect(() => {
+    const h = (e: KeyboardEvent) => {
+      if ((e.target as HTMLElement)?.closest("input, textarea")) return;
+      const mod = e.metaKey || e.ctrlKey;
+      if (mod && e.key.toLowerCase() === "z") {
+        e.preventDefault();
+        if (e.shiftKey) jump(hIndex + 1);
+        else jump(hIndex - 1);
+        return;
+      }
+      if (mod && e.shiftKey && e.key.toLowerCase() === "c") {
+        e.preventDefault();
+        copySettings(compact(r), DEFAULT_COPY_GROUPS);
+        return;
+      }
+      if (mod && e.shiftKey && e.key.toLowerCase() === "v") {
+        e.preventDefault();
+        void pasteSettings(targets()).then(() => reloadRecipe());
+        return;
+      }
+      if (mod) return;
+      if (e.key === "ArrowRight") go(1);
+      else if (e.key === "ArrowLeft") go(-1);
+      else if (e.key === "\\") setBefore((b) => !b);
+      else if (e.key === "r") setTool((t) => (t === "crop" ? "none" : "crop"));
+      else if (e.key === "q") setTool((t) => (t === "heal" ? "none" : "heal"));
+      else if (e.key === "z") setZoom((z) => (z === "fit" ? "1:1" : "fit"));
+      else if (e.key === "Escape" || e.key === "Enter") setTool("none");
+      else if ((e.key === "Delete" || e.key === "Backspace") && tool === "heal" && selSpot >= 0) {
+        commit("Punkt entfernt", { ...r, spots: r.spots.filter((_, i) => i !== selSpot) });
+        setSelSpot(-1);
+      }
+    };
+    window.addEventListener("keydown", h);
+    return () => window.removeEventListener("keydown", h);
+  });
+
+  // other code (paste, sync, presets) may change the recipe of the open photo
+  const reloadRecipe = useCallback(async () => {
+    if (!id) return;
+    await flush();
+    const rec = (await api<{ recipe: Record<string, unknown> | null }>(`/api/recipes/${id}`)).recipe;
+    const f = full(rec);
+    setR(f);
+    setHistory((h) => [...h.slice(0, hIndex + 1), { label: "Einstellungen übernommen", r: f }]);
+    setHIndex((i) => i + 1);
+  }, [id, flush, hIndex]);
+
+  useEffect(() => {
+    const h = (e: Event) => {
+      const ids = (e as CustomEvent<string[]>).detail;
+      if (id && ids.includes(id)) void reloadRecipe();
+    };
+    window.addEventListener("immerse:recipes-changed", h);
+    return () => window.removeEventListener("immerse:recipes-changed", h);
+  }, [id, reloadRecipe]);
+
+  useEffect(() => () => void flush(), [flush]);
+
+  if (!id || !asset)
+    return (
+      <div className="flex h-full items-center justify-center text-muted">
+        <Button onClick={() => setState({ module: "library" })} icon={<ArrowLeft className="size-4" />}>
+          Zur Bibliothek
+        </Button>
+      </div>
+    );
+
+  const api_ = { r, set: setR, commit };
+  const W = src?.w ?? 1;
+  const H = src?.h ?? 1;
+
+  return (
+    <div className="flex h-full flex-col">
+      <div className="flex min-h-0 flex-1">
+        {/* left panel */}
+        <aside className="scroll-thin w-64 shrink-0 overflow-y-auto border-r border-line bg-surface/40">
+          <Section title="Navigator" id="nav">
+            <div className="checker flex aspect-[3/2] items-center justify-center overflow-hidden rounded-lg">
+              <img src={thumbUrl(asset.id, asset.edited)} alt="" className="max-h-full max-w-full object-contain" />
+            </div>
+            <div className="mt-2 truncate text-[12px] font-semibold" title={asset.name}>
+              {asset.name}
+            </div>
+            {info && (
+              <div className="text-[11px] text-subtle">
+                {[info.camera, info.focalLength && `${Math.round(info.focalLength)} mm`, info.fNumber && `f/${info.fNumber}`, info.exposureTime && `${info.exposureTime} s`, info.iso && `ISO ${info.iso}`]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </div>
+            )}
+          </Section>
+          <PresetList
+            currentRecipe={() => compact(r)}
+            onApply={(p) => {
+              const groups = presetGroups(p);
+              const f = full(p.recipe);
+              const next = { ...r };
+              for (const g of groups) (next as Record<string, unknown>)[g] = f[g];
+              commit(`Preset: ${p.name}`, next);
+              const others = getState().selection.filter((x) => x !== id);
+              if (others.length) void applyToMany(others, p.recipe, groups);
+            }}
+          />
+          <Section title="Verlauf" id="history">
+            <div className="scroll-thin max-h-56 space-y-0.5 overflow-y-auto">
+              {history
+                .map((h, i) => ({ h, i }))
+                .reverse()
+                .map(({ h, i }) => (
+                  <button
+                    key={i}
+                    onClick={() => jump(i)}
+                    className={cn(
+                      "block w-full truncate rounded-md px-2 py-1 text-left text-[12px]",
+                      i === hIndex ? "bg-accent-soft text-fg" : i > hIndex ? "text-subtle/60" : "text-muted hover:bg-surface-2",
+                    )}
+                  >
+                    {h.label}
+                  </button>
+                ))}
+            </div>
+          </Section>
+          <BulkSection getCurrentRecipe={async () => compact(rRef.current)} />
+        </aside>
+
+        {/* centre */}
+        <div className="flex min-w-0 flex-1 flex-col bg-canvas">
+          <div className="flex h-11 shrink-0 items-center gap-1 border-b border-line px-3">
+            <IconButton title="Zurück zur Bibliothek (G)" onClick={() => setState({ module: "library" })}>
+              <ArrowLeft className="size-4" />
+            </IconButton>
+            <div className="mx-1 h-5 w-px bg-line" />
+            <IconButton title="Freistellen & Ausrichten (R)" active={tool === "crop"} onClick={() => setTool(tool === "crop" ? "none" : "crop")}>
+              <Crop className="size-4" />
+            </IconButton>
+            <IconButton title="Bereichsreparatur (Q)" active={tool === "heal"} onClick={() => setTool(tool === "heal" ? "none" : "heal")}>
+              <Bandage className="size-4" />
+            </IconButton>
+            <div className="mx-1 h-5 w-px bg-line" />
+            <IconButton title="Vorher/Nachher (\)" active={before} onClick={() => setBefore(!before)}>
+              <SplitSquareHorizontal className="size-4" />
+            </IconButton>
+            <IconButton title="Zoom: Einpassen / 1:1 (Z)" active={zoom === "1:1"} onClick={() => setZoom(zoom === "fit" ? "1:1" : "fit")}>
+              <ZoomIn className="size-4" />
+            </IconButton>
+            <div className="mx-1 h-5 w-px bg-line" />
+            <IconButton title="Rückgängig (⌘Z)" disabled={hIndex <= 0} onClick={() => jump(hIndex - 1)}>
+              <Undo2 className="size-4" />
+            </IconButton>
+            <IconButton title="Wiederholen (⌘⇧Z)" disabled={hIndex >= history.length - 1} onClick={() => jump(hIndex + 1)}>
+              <Redo2 className="size-4" />
+            </IconButton>
+            <div className="flex-1" />
+            {before && <span className="rounded-full bg-surface-3 px-2.5 py-0.5 text-[11px] text-muted">Vorher</span>}
+            <span className="ml-2 text-[11px] text-subtle tabular-nums">
+              {idx + 1} / {vis.length}
+            </span>
+          </div>
+
+          {tool === "crop" && (
+            <div className="flex flex-wrap items-center gap-2 border-b border-line bg-surface/50 px-3 py-2 text-[12px]">
+              <select
+                className="h-7 rounded-lg border border-line bg-surface-2 px-2 text-[12px]"
+                value={r.geo.aspect === undefined || r.geo.aspect === 0 ? (r.geo.crop ? 0 : -1) : r.geo.aspect}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  const orig = v === -1 ? (r.geo.rot % 2 ? H / W : W / H) : v;
+                  setGeo(v === 0 ? { ...r.geo, aspect: 0 } : cropForAspect(r.geo, W, H, orig), "Seitenverhältnis");
+                }}
+              >
+                {ASPECTS.map(([l, v]) => (
+                  <option key={l} value={v}>
+                    {l}
+                  </option>
+                ))}
+              </select>
+              <IconButton title="Links drehen" onClick={() => setGeo({ ...r.geo, rot: (r.geo.rot + 3) % 4, crop: null, aspect: 0 }, "Gedreht")}>
+                <RotateCcw className="size-4" />
+              </IconButton>
+              <IconButton title="Rechts drehen" onClick={() => setGeo({ ...r.geo, rot: (r.geo.rot + 1) % 4, crop: null, aspect: 0 }, "Gedreht")}>
+                <RotateCw className="size-4" />
+              </IconButton>
+              <IconButton
+                title="Spiegeln"
+                onClick={() => setGeo({ ...r.geo, flip: !r.geo.flip, angle: -r.geo.angle, crop: r.geo.crop ? { ...r.geo.crop, x: 1 - r.geo.crop.x - r.geo.crop.w } : null }, "Gespiegelt")}
+              >
+                <FlipHorizontal2 className="size-4" />
+              </IconButton>
+              <div className="w-56">
+                <Slider
+                  label="Ausrichten"
+                  value={r.geo.angle}
+                  min={-45}
+                  max={45}
+                  step={0.1}
+                  format={(v) => `${v.toFixed(1)}°`}
+                  onChange={(v) => setGeo(fitCrop({ ...r.geo, angle: v }, W, H))}
+                  onCommit={(v) => setGeo(fitCrop({ ...r.geo, angle: v }, W, H), `Ausrichten ${v.toFixed(1)}°`)}
+                />
+              </div>
+              <div className="flex-1" />
+              <Button size="sm" variant="ghost" onClick={() => setGeo({ ...DEF.geo }, "Freistellen zurückgesetzt")}>
+                Zurücksetzen
+              </Button>
+              <Button size="sm" variant="primary" onClick={() => setTool("none")}>
+                Fertig
+              </Button>
+            </div>
+          )}
+
+          {tool === "heal" && (
+            <div className="flex flex-wrap items-center gap-3 border-b border-line bg-surface/50 px-3 py-2 text-[12px]">
+              <div className="flex gap-1 rounded-lg bg-surface-2 p-0.5">
+                {(["heal", "clone"] as const).map((m) => (
+                  <button
+                    key={m}
+                    onClick={() => setBrush({ ...brush, mode: m })}
+                    className={cn("rounded-md px-2.5 py-1 font-semibold", brush.mode === m ? "bg-surface-3 text-fg" : "text-subtle")}
+                  >
+                    {m === "heal" ? "Reparieren" : "Kopieren"}
+                  </button>
+                ))}
+              </div>
+              <div className="w-44">
+                <Slider label="Größe" value={Math.round(brush.r * 1000)} min={2} max={120} onChange={(v) => setBrush({ ...brush, r: v / 1000 })} format={(v) => String(v)} def={12} />
+              </div>
+              <div className="w-36">
+                <Slider label="Weiche Kante" value={Math.round(brush.feather * 100)} min={0} max={100} onChange={(v) => setBrush({ ...brush, feather: v / 100 })} def={50} />
+              </div>
+              {selSpot >= 0 && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  icon={<Trash2 className="size-3.5" />}
+                  onClick={() => {
+                    commit("Punkt entfernt", { ...r, spots: r.spots.filter((_, i) => i !== selSpot) });
+                    setSelSpot(-1);
+                  }}
+                >
+                  Punkt löschen
+                </Button>
+              )}
+              <span className="text-subtle">{r.spots.length} Punkte · Klicken setzt einen Punkt, Quelle wird automatisch gewählt</span>
+              <div className="flex-1" />
+              <Button size="sm" variant="primary" onClick={() => setTool("none")}>
+                Fertig
+              </Button>
+            </div>
+          )}
+
+          <div ref={viewRef} className={cn("relative min-h-0 flex-1", zoom === "1:1" && tool === "none" ? "scroll-thin overflow-auto" : "overflow-hidden")}>
+            <div className="flex min-h-full min-w-full items-center justify-center" style={{ padding: pad }}>
+              <div className="relative shrink-0" style={css ? { width: css.w, height: css.h } : { display: "none" }}>
+                <canvas ref={canvasRef} className="block h-full w-full shadow-[0_20px_60px_-20px_rgba(0,0,0,0.9)]" />
+                {tool === "crop" && src && (
+                  <CropOverlay geo={r.geo} W={W} H={H} onChange={(g) => setGeo(g)} onCommit={(g) => setGeo(g, "Freistellen")} />
+                )}
+                {tool === "heal" && src && renRef.current && out && (
+                  <HealOverlay
+                    spots={r.spots}
+                    selected={selSpot}
+                    matrix={renRef.current.matrix(r)}
+                    srcW={W}
+                    srcH={H}
+                    outW={out.w}
+                    brush={brush.r}
+                    onSelect={setSelSpot}
+                    onAdd={(x, y) => {
+                      // sample the source from the pixels with the existing spots applied
+                      const data = new Float32Array(src.data);
+                      if (r.spots.length) applySpots(data, W, H, r.spots);
+                      const s = autoSource(data, W, H, x, y, brush.r);
+                      const spot: Spot = { x, y, r: brush.r, sx: s.sx, sy: s.sy, mode: brush.mode, feather: brush.feather, opacity: 1 };
+                      commit(brush.mode === "heal" ? "Reparieren" : "Kopieren", { ...r, spots: [...r.spots, spot] });
+                      setSelSpot(r.spots.length);
+                    }}
+                    onMove={(i, x, y, which) => {
+                      const spots = r.spots.map((s, k) => {
+                        if (k !== i) return s;
+                        if (which === "src") return { ...s, sx: x, sy: y };
+                        return { ...s, sx: s.sx + (x - s.x), sy: s.sy + (y - s.y), x, y };
+                      });
+                      setR({ ...r, spots });
+                    }}
+                    onMoveCommit={() => commit("Punkt verschoben")}
+                  />
+                )}
+              </div>
+            </div>
+            {!src && (
+              <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 p-10">
+                <img src={`/api/assets/${id}/thumb?size=preview`} alt="" className="max-h-[75%] max-w-[85%] object-contain opacity-60 blur-[1px]" />
+                {loading && (
+                  <div className="glass flex items-center gap-2 rounded-full border border-line px-4 py-1.5 text-[12px] text-muted">
+                    <Loader2 className="size-3.5 animate-spin" />
+                    {loading.text}
+                    {loading.p > 0 && ` ${Math.round(loading.p * 100)} %`}
+                  </div>
+                )}
+                {loadError && <div className="rounded-xl bg-danger-soft px-4 py-2 text-[12px] text-danger">{loadError}</div>}
+              </div>
+            )}
+            {engineError && <div className="absolute top-4 left-1/2 -translate-x-1/2 rounded-xl bg-danger-soft px-4 py-2 text-[12px] text-danger">{engineError}</div>}
+          </div>
+        </div>
+
+        {/* right panel */}
+        <aside className="scroll-thin w-80 shrink-0 overflow-y-auto border-l border-line bg-surface/40">
+          <div className="border-b border-line p-3">
+            <Histogram
+              hist={hist}
+              info={
+                info && (
+                  <>
+                    {info.iso && <span>ISO {info.iso}</span>}
+                    {info.focalLength && <span>{Math.round(info.focalLength)} mm</span>}
+                    {info.fNumber && <span>f/{info.fNumber}</span>}
+                    {info.exposureTime && <span>{info.exposureTime} s</span>}
+                  </>
+                )
+              }
+            />
+          </div>
+          <BasicPanel {...api_} onAuto={auto} />
+          <CurvePanel {...api_} />
+          <HslPanel {...api_} />
+          <DetailPanel {...api_} />
+          <EffectsPanel {...api_} />
+          <div className="flex gap-2 p-3">
+            <Button size="sm" className="flex-1" disabled={idx <= 0} onClick={() => void previous()} title="Einstellungen des vorherigen Fotos übernehmen">
+              Vorherige
+            </Button>
+            <Button
+              size="sm"
+              className="flex-1"
+              onClick={() => {
+                const next = full(null);
+                commit("Zurückgesetzt", next);
+              }}
+            >
+              Zurücksetzen
+            </Button>
+          </div>
+          <p className="px-3 pb-4 text-[11px] text-subtle">
+            Alles bleibt veränderbar, bis du finalisierst. Gruppen: {GROUPS.length} · Doppelklick auf einen Regler setzt ihn zurück.
+          </p>
+        </aside>
+      </div>
+      <Filmstrip />
+    </div>
+  );
+}
+
+function Filmstrip() {
+  const list = useApp(visibleAssets);
+  const current = useApp((s) => s.current);
+  const selection = useApp((s) => s.selection);
+  const sel = useMemo(() => new Set(selection), [selection]);
+  const ref = useRef<HTMLDivElement>(null);
+  const [vp, setVp] = useState({ left: 0, w: 1200 });
+  const size = 84;
+  const gap = 6;
+  useEffect(() => {
+    const el = ref.current!;
+    const ro = new ResizeObserver(() => setVp((v) => ({ ...v, w: el.clientWidth })));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  useEffect(() => {
+    const el = ref.current;
+    const i = list.findIndex((a) => a.id === current);
+    if (!el || i < 0) return;
+    const x = i * (size + gap);
+    if (x < el.scrollLeft || x + size > el.scrollLeft + el.clientWidth) el.scrollTo({ left: x - el.clientWidth / 2 + size / 2, behavior: "smooth" });
+  }, [current, list]);
+  const first = Math.max(0, Math.floor(vp.left / (size + gap)) - 4);
+  const last = Math.min(list.length, Math.ceil((vp.left + vp.w) / (size + gap)) + 4);
+  return (
+    <div className="h-[104px] shrink-0 border-t border-line bg-surface/50">
+      <div
+        ref={ref}
+        className="scroll-thin relative h-full overflow-x-auto overflow-y-hidden"
+        onScroll={(e) => setVp((v) => ({ ...v, left: (e.target as HTMLDivElement).scrollLeft }))}
+        onWheel={(e) => {
+          if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) (e.currentTarget as HTMLDivElement).scrollLeft += e.deltaY;
+        }}
+      >
+        <div className="relative h-full" style={{ width: list.length * (size + gap) + 16 }}>
+          {list.slice(first, last).map((a, k) => (
+            <div key={a.id} className="absolute top-[10px]" style={{ left: 8 + (first + k) * (size + gap) }}>
+              <Thumb a={a} size={size} compact selected={sel.has(a.id)} current={a.id === current} onClick={(e) => selectClick(a.id, e)} />
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}

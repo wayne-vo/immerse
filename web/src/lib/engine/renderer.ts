@@ -1,0 +1,582 @@
+/**
+ * The rendering engine (WebGL2). The same code renders the on-screen preview and the final JPEG,
+ * so what you see is what gets exported.
+ *
+ *  pass 0  luminance pyramid of the source (1/2 … 1/32) – local averages for clarity, texture, dehaze
+ *          and the local highlight/shadow masks
+ *  pass 1  colour and tone in source space: white balance, exposure, highlight roll-off, base curve,
+ *          dehaze, whites/blacks, highlights/shadows, contrast, texture/clarity, tone curve, HSL,
+ *          vibrance/saturation → display-referred sRGB in a float texture (with mipmaps)
+ *  pass 2  geometry (crop/rotate/straighten via one affine matrix), sharpening, vignette, grain
+ *
+ * Every radius is relative to the image size, so the preview (smaller proxy) and the full-size export
+ * look the same.
+ */
+import { curveLut } from "./curve";
+import { outputSize, outputToSource, type Affine } from "./geo";
+import { HSL_BANDS, type Full } from "./recipe";
+import type { Source } from "./source";
+
+const VS = `#version 300 es
+in vec2 p;
+out vec2 uv;
+void main() { uv = p * 0.5 + 0.5; gl_Position = vec4(p, 0.0, 1.0); }`;
+
+/** Downsample: 4 bilinear taps = 4×4 box; level 0 converts RGB → luminance. */
+const FS_DOWN = `#version 300 es
+precision highp float;
+in vec2 uv;
+uniform sampler2D tex;
+uniform vec2 texel;
+uniform bool first;
+out vec4 o;
+float l(vec2 q) {
+  vec3 c = texture(tex, q).rgb;
+  return first ? dot(c, vec3(0.2126, 0.7152, 0.0722)) : c.r;
+}
+void main() {
+  vec2 d = texel * 0.5;
+  float v = (l(uv + vec2(-d.x, -d.y)) + l(uv + vec2(d.x, -d.y)) + l(uv + vec2(-d.x, d.y)) + l(uv + vec2(d.x, d.y))) * 0.25;
+  o = vec4(v, v, v, 1.0);
+}`;
+
+const FS_COLOR = `#version 300 es
+precision highp float;
+in vec2 uv;
+uniform sampler2D src;
+uniform sampler2D blurT;   // ~1/4  (texture)
+uniform sampler2D blurC;   // ~1/16 (clarity, local masks)
+uniform sampler2D blurD;   // ~1/32 (dehaze)
+uniform sampler2D lut;
+uniform bool neutral;
+uniform vec3 wbMul;
+uniform float uBaseGain;
+uniform float uExp, uCon, uHigh, uShad, uWhite, uBlack, uTex, uClar, uDehaze, uVib, uSat, uBase;
+uniform float hueC[8], hueW[8], hHue[8], hSat[8], hLum[8];
+out vec4 o;
+
+const vec3 LW = vec3(0.2126, 0.7152, 0.0722);
+float luma(vec3 c) { return dot(c, LW); }
+
+float enc(float x) { x = max(x, 0.0); return x <= 0.0031308 ? 12.92 * x : 1.055 * pow(x, 1.0 / 2.4) - 0.055; }
+vec3 enc3(vec3 c) { return vec3(enc(c.r), enc(c.g), enc(c.b)); }
+
+// Soft shoulder on linear luminance: highlights roll off instead of clipping hard.
+float shoulder(float l) {
+  const float k = 0.78;
+  if (l <= k) return l;
+  return k + (1.0 - k) * (1.0 - exp(-(l - k) / (1.0 - k)));
+}
+
+// S-curve around the middle, used for contrast and the RAW base curve.
+float scurve(float x, float k) {
+  x = clamp(x, 0.0, 1.0);
+  if (k >= 0.0) {
+    float s = x * x * (3.0 - 2.0 * x);
+    return mix(x, s, k);
+  }
+  return mix(x, 0.5 + (x - 0.5) * 0.55, -k);
+}
+
+vec3 rgb2hsv(vec3 c) {
+  vec4 K = vec4(0.0, -1.0 / 3.0, 2.0 / 3.0, -1.0);
+  vec4 p = mix(vec4(c.bg, K.wz), vec4(c.gb, K.xy), step(c.b, c.g));
+  vec4 q = mix(vec4(p.xyw, c.r), vec4(c.r, p.yzx), step(p.x, c.r));
+  float d = q.x - min(q.w, q.y);
+  float e = 1.0e-10;
+  return vec3(abs(q.z + (q.w - q.y) / (6.0 * d + e)), d / (q.x + e), q.x);
+}
+vec3 hsv2rgb(vec3 c) {
+  vec4 K = vec4(1.0, 2.0 / 3.0, 1.0 / 3.0, 3.0);
+  vec3 p = abs(fract(c.xxx + K.xyz) * 6.0 - K.www);
+  return c.z * mix(K.xxx, clamp(p - K.xxx, 0.0, 1.0), c.y);
+}
+
+vec3 curveLookup(vec3 p) {
+  float n = 1024.0;
+  vec3 q = clamp(p, 0.0, 1.0) * ((n - 1.0) / n) + 0.5 / n;
+  return vec3(texture(lut, vec2(q.r, 0.5)).r, texture(lut, vec2(q.g, 0.5)).g, texture(lut, vec2(q.b, 0.5)).b);
+}
+
+void main() {
+  vec3 c = texture(src, uv).rgb * uBaseGain;
+  if (neutral) {
+    // "Before": just the developed image with the base curve (what the camera would show).
+    float l0 = luma(c);
+    float s0 = l0 > 1e-5 ? shoulder(l0) / l0 : 1.0;
+    vec3 p0 = enc3(c * s0);
+    o = vec4(vec3(scurve(p0.r, uBase), scurve(p0.g, uBase), scurve(p0.b, uBase)), 1.0);
+    return;
+  }
+
+  float gain = exp2(uExp);
+  float wbl = luma(wbMul);
+  c *= wbMul * gain;
+
+  // local averages (luminance), same white balance/exposure applied
+  float lt = texture(blurT, uv).r * wbl * gain * uBaseGain;
+  float lc = texture(blurC, uv).r * wbl * gain * uBaseGain;
+  float ld = texture(blurD, uv).r * wbl * gain * uBaseGain;
+
+  // highlight roll-off, keeping hue
+  float l = luma(c);
+  if (l > 1e-5) c *= shoulder(l) / l;
+  float mx = max(c.r, max(c.g, c.b));
+  if (mx > 1.0) c = mix(c, vec3(luma(c)), clamp((mx - 1.0) * 1.5, 0.0, 1.0));
+
+  vec3 p = enc3(c);
+  float pt = enc(shoulder(lt));
+  float pc = enc(shoulder(lc));
+  float pd = enc(shoulder(ld));
+
+  // RAW base curve (a camera-like look instead of flat linear data)
+  if (uBase > 0.0) {
+    p = vec3(scurve(p.r, uBase), scurve(p.g, uBase), scurve(p.b, uBase));
+    pt = scurve(pt, uBase); pc = scurve(pc, uBase); pd = scurve(pd, uBase);
+  }
+
+  // dehaze: remove a veil proportional to the large-scale brightness
+  if (uDehaze > 0.0) {
+    float h = uDehaze * 0.32 * pd;
+    p = (p - h) / max(1.0 - h, 0.2);
+    float lp = luma(p);
+    p = mix(vec3(lp), p, 1.0 + uDehaze * 0.25);
+  } else if (uDehaze < 0.0) {
+    p = mix(p, vec3(pd * 0.6 + 0.35), -uDehaze * 0.45);
+  }
+
+  // whites / blacks: move the end points
+  float bl = -uBlack * 0.1;
+  float wh = 1.0 - uWhite * 0.18;
+  p = (p - bl) / (wh - bl);
+
+  // highlights / shadows on luminance, masks mix local and pixel brightness (less halo, less flattening)
+  float L = max(luma(p), 1e-4);
+  float Lm = clamp(mix(L, (pc - bl) / (wh - bl), 0.6), 0.0, 1.0);
+  float shM = 1.0 - smoothstep(0.0, 0.6, Lm);
+  float hiM = smoothstep(0.4, 1.0, Lm);
+  float L2 = L;
+  L2 += uShad * 0.5 * shM * (uShad > 0.0 ? (1.0 - L2) * 0.8 : L2);
+  L2 += uHigh * 0.5 * hiM * (uHigh > 0.0 ? (1.0 - L2) : L2 * 0.9);
+
+  // contrast around the middle grey
+  L2 = scurve(L2, uCon * 0.9);
+
+  // texture (fine) and clarity (coarse) local contrast, strongest in the midtones
+  float mid = 1.0 - pow(abs(L2 - 0.5) * 2.0, 2.0);
+  L2 += (L - (pt - bl) / (wh - bl)) * uTex * 1.2 * mid;
+  L2 += (L - (pc - bl) / (wh - bl)) * uClar * 1.1 * mid;
+  L2 = max(L2, 0.0);
+  p *= L2 / L;
+  // clarity also adds a bit of saturation like in Lightroom
+  if (uClar != 0.0) p = mix(vec3(luma(p)), p, 1.0 + uClar * 0.12);
+
+  // tone curve
+  p = curveLookup(p);
+
+  // HSL per colour band
+  vec3 hsv = rgb2hsv(clamp(p, 0.0, 1.0));
+  float hdeg = hsv.x * 360.0;
+  float dh = 0.0, ds = 0.0, dl = 0.0;
+  for (int i = 0; i < 8; i++) {
+    float d = abs(hdeg - hueC[i]);
+    d = min(d, 360.0 - d);
+    float w = clamp(1.0 - d / hueW[i], 0.0, 1.0);
+    w = w * w * (3.0 - 2.0 * w);
+    dh += w * hHue[i];
+    ds += w * hSat[i];
+    dl += w * hLum[i];
+  }
+  if (dh != 0.0 || ds != 0.0 || dl != 0.0) {
+    hsv.x = fract(hsv.x + dh * 30.0 / 360.0 + 1.0);
+    hsv.y = clamp(hsv.y * (1.0 + ds), 0.0, 1.0);
+    hsv.z = clamp(hsv.z * (1.0 + dl * 0.45 * smoothstep(0.0, 0.35, hsv.y)), 0.0, 1.0);
+    p = hsv2rgb(hsv);
+  }
+
+  // vibrance (protects saturated colours and skin) and saturation
+  float lp = luma(p);
+  float sat = max(p.r, max(p.g, p.b)) - min(p.r, min(p.g, p.b));
+  float skin = 1.0 - smoothstep(0.0, 40.0, abs(hdeg - 25.0)) * 1.0;
+  float vib = uVib * (uVib > 0.0 ? (1.0 - clamp(sat, 0.0, 1.0)) * (1.0 - skin * 0.5) * 1.4 : 1.0);
+  p = mix(vec3(lp), p, 1.0 + vib);
+  p = mix(vec3(luma(p)), p, 1.0 + uSat);
+
+  o = vec4(clamp(p, 0.0, 1.0), 1.0);
+}`;
+
+const FS_OUT = `#version 300 es
+precision highp float;
+in vec2 uv;
+uniform sampler2D img;
+uniform vec2 srcTexel;     // 1 / source size
+uniform mat3 geo;          // output uv → source uv
+uniform vec2 outSize;      // output size in pixels (of this render)
+uniform float sharpAmt, sharpPx, sharpThr;
+uniform float vigAmt, vigMid, grainAmt, grainScale;
+uniform vec3 bg;
+out vec4 o;
+
+float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+
+void main() {
+  vec2 ov = vec2(uv.x, 1.0 - uv.y);   // output, y down
+  vec2 s = (geo * vec3(ov, 1.0)).xy;   // source uv, y down
+  if (s.x < 0.0 || s.y < 0.0 || s.x > 1.0 || s.y > 1.0) { o = vec4(bg, 1.0); return; }
+  vec2 t = vec2(s.x, s.y);
+  vec3 c = texture(img, t).rgb;
+
+  if (sharpAmt > 0.0 && sharpPx > 0.25) {
+    vec2 r = srcTexel * sharpPx;
+    vec3 c0 = textureLod(img, t, 0.0).rgb;
+    vec3 b = (textureLod(img, t + vec2(r.x, 0.0), 0.0).rgb + textureLod(img, t - vec2(r.x, 0.0), 0.0).rgb
+            + textureLod(img, t + vec2(0.0, r.y), 0.0).rgb + textureLod(img, t - vec2(0.0, r.y), 0.0).rgb) * 0.25;
+    vec3 d = c0 - b;
+    float m = smoothstep(sharpThr, sharpThr * 2.0 + 0.002, abs(dot(d, vec3(0.333))));
+    c += d * sharpAmt * 1.6 * m;
+  }
+
+  if (vigAmt != 0.0) {
+    vec2 q = (ov - 0.5) * 2.0;
+    float a = outSize.x / outSize.y;
+    q.x *= a > 1.0 ? 1.0 : a;
+    q.y *= a > 1.0 ? 1.0 / a : 1.0;
+    float d = length(q) / 1.4142;
+    float v = smoothstep(vigMid * 0.9, 1.0, d);
+    c = vigAmt < 0.0 ? c * (1.0 + vigAmt * v * 1.2) : mix(c, vec3(1.0), vigAmt * v);
+  }
+
+  if (grainAmt > 0.0) {
+    vec2 gp = floor(ov * outSize / grainScale);
+    float n = hash(gp) + hash(gp + 17.0) - 1.0;
+    float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+    c += n * grainAmt * 0.12 * (1.0 - abs(l - 0.5));
+  }
+  o = vec4(clamp(c, 0.0, 1.0), 1.0);
+}`;
+
+type GL = WebGL2RenderingContext;
+
+function compile(gl: GL, vs: string, fs: string) {
+  const mk = (type: number, src: string) => {
+    const s = gl.createShader(type)!;
+    gl.shaderSource(s, src);
+    gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s) ?? "Shader-Fehler");
+    return s;
+  };
+  const p = gl.createProgram()!;
+  gl.attachShader(p, mk(gl.VERTEX_SHADER, vs));
+  gl.attachShader(p, mk(gl.FRAGMENT_SHADER, fs));
+  gl.bindAttribLocation(p, 0, "p");
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p) ?? "Link-Fehler");
+  const locs = new Map<string, WebGLUniformLocation | null>();
+  return {
+    p,
+    u: (name: string) => {
+      if (!locs.has(name)) locs.set(name, gl.getUniformLocation(p, name));
+      return locs.get(name)!;
+    },
+  };
+}
+
+type Prog = ReturnType<typeof compile>;
+
+interface Target {
+  tex: WebGLTexture;
+  fb: WebGLFramebuffer;
+  w: number;
+  h: number;
+}
+
+export interface RenderOptions {
+  /** Show the unedited image (keeps geometry). */
+  before?: boolean;
+  /** Whole frame without crop (crop tool). */
+  frame?: boolean;
+  /** Pixel size of the drawing buffer. */
+  width: number;
+  height: number;
+  /** Size of the full-resolution image (long edge), for resolution-independent radii. */
+  fullLong: number;
+  background?: [number, number, number];
+}
+
+export class Renderer {
+  readonly gl: GL;
+  private quad: WebGLBuffer;
+  private pDown: Prog;
+  private pColor: Prog;
+  private pOut: Prog;
+  private srcTex: WebGLTexture | null = null;
+  private lutTex: WebGLTexture;
+  private pyramid: Target[] = [];
+  private color: Target | null = null;
+  private src: Source | null = null;
+  private lutKey = "";
+  private colorKey = "";
+  readonly maxTexture: number;
+
+  constructor(readonly canvas: HTMLCanvasElement | OffscreenCanvas) {
+    const gl = canvas.getContext("webgl2", { antialias: false, premultipliedAlpha: false, preserveDrawingBuffer: true }) as GL | null;
+    if (!gl) throw new Error("WebGL2 wird von diesem Browser nicht unterstützt.");
+    if (!gl.getExtension("EXT_color_buffer_float")) throw new Error("Der Browser kann nicht in Float-Texturen rendern (EXT_color_buffer_float).");
+    gl.getExtension("OES_texture_float_linear");
+    this.gl = gl;
+    this.maxTexture = gl.getParameter(gl.MAX_TEXTURE_SIZE) as number;
+    this.quad = gl.createBuffer()!;
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.quad);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    this.pDown = compile(gl, VS, FS_DOWN);
+    this.pColor = compile(gl, VS, FS_COLOR);
+    this.pOut = compile(gl, VS, FS_OUT);
+    this.lutTex = this.makeTex(1024, 1, gl.RGBA16F, gl.RGBA, gl.FLOAT, null, gl.LINEAR);
+  }
+
+  private makeTex(w: number, h: number, internal: number, format: number, type: number, data: ArrayBufferView | null, filter: number) {
+    const gl = this.gl;
+    const t = gl.createTexture()!;
+    gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    gl.texImage2D(gl.TEXTURE_2D, 0, internal, w, h, 0, format, type, data);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter === gl.LINEAR_MIPMAP_LINEAR ? gl.LINEAR : filter);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    return t;
+  }
+
+  private makeTarget(w: number, h: number, mip = false): Target {
+    const gl = this.gl;
+    const tex = gl.createTexture()!;
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    if (mip) {
+      const levels = Math.floor(Math.log2(Math.max(w, h))) + 1;
+      gl.texStorage2D(gl.TEXTURE_2D, levels, gl.RGBA16F, w, h);
+    } else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, w, h, 0, gl.RGBA, gl.HALF_FLOAT, null);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, mip ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    const fb = gl.createFramebuffer()!;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+    if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) throw new Error("Framebuffer unvollständig");
+    return { tex, fb, w, h };
+  }
+
+  private freeTarget(t: Target | null) {
+    if (!t) return;
+    this.gl.deleteTexture(t.tex);
+    this.gl.deleteFramebuffer(t.fb);
+  }
+
+  get source() {
+    return this.src;
+  }
+
+  /** Uploads source pixels (linear RGB floats, spots already applied) and builds the pyramid. */
+  setSource(src: Source, data: Float32Array = src.data) {
+    const gl = this.gl;
+    if (src.w > this.maxTexture || src.h > this.maxTexture) throw new Error(`Bild zu groß für die Grafikkarte (max. ${this.maxTexture} px).`);
+    if (this.srcTex && this.src && this.src.w === src.w && this.src.h === src.h) {
+      gl.bindTexture(gl.TEXTURE_2D, this.srcTex);
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, src.w, src.h, gl.RGB, gl.FLOAT, data);
+    } else {
+      if (this.srcTex) gl.deleteTexture(this.srcTex);
+      this.srcTex = this.makeTex(src.w, src.h, gl.RGB16F, gl.RGB, gl.FLOAT, data, gl.LINEAR);
+      for (const t of this.pyramid) this.freeTarget(t);
+      this.freeTarget(this.color);
+      this.pyramid = [];
+      let w = src.w;
+      let h = src.h;
+      for (let i = 0; i < 5; i++) {
+        w = Math.max(1, Math.ceil(w / 2));
+        h = Math.max(1, Math.ceil(h / 2));
+        this.pyramid.push(this.makeTarget(w, h));
+      }
+      this.color = this.makeTarget(src.w, src.h, true);
+    }
+    this.src = src;
+    this.colorKey = "";
+    this.buildPyramid();
+  }
+
+  private draw() {
+    const gl = this.gl;
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.quad);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  }
+
+  private buildPyramid() {
+    const gl = this.gl;
+    const P = this.pDown;
+    gl.useProgram(P.p);
+    let prev = this.srcTex!;
+    let pw = this.src!.w;
+    let ph = this.src!.h;
+    this.pyramid.forEach((t, i) => {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, t.fb);
+      gl.viewport(0, 0, t.w, t.h);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, prev);
+      gl.uniform1i(P.u("tex"), 0);
+      gl.uniform2f(P.u("texel"), 1 / pw, 1 / ph);
+      gl.uniform1i(P.u("first"), i === 0 ? 1 : 0);
+      this.draw();
+      prev = t.tex;
+      pw = t.w;
+      ph = t.h;
+    });
+  }
+
+  private colorPass(r: Full, before: boolean) {
+    const gl = this.gl;
+    const key = JSON.stringify([before, r.wb, r.basic, r.curve, r.hsl, this.src?.kind]);
+    if (key === this.colorKey) return;
+    this.colorKey = key;
+
+    const lk = JSON.stringify(r.curve);
+    if (lk !== this.lutKey) {
+      this.lutKey = lk;
+      gl.bindTexture(gl.TEXTURE_2D, this.lutTex);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 1024, 1, gl.RGBA, gl.FLOAT, curveLut(r.curve));
+    }
+
+    const P = this.pColor;
+    const t = this.color!;
+    gl.useProgram(P.p);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, t.fb);
+    gl.viewport(0, 0, t.w, t.h);
+    const bind = (unit: number, tex: WebGLTexture, name: string) => {
+      gl.activeTexture(gl.TEXTURE0 + unit);
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.uniform1i(P.u(name), unit);
+    };
+    bind(0, this.srcTex!, "src");
+    bind(1, this.pyramid[1].tex, "blurT");
+    bind(2, this.pyramid[3].tex, "blurC");
+    bind(3, this.pyramid[4].tex, "blurD");
+    bind(4, this.lutTex, "lut");
+
+    const b = r.basic;
+    // White balance: temperature moves blue↔amber, tint green↔magenta (multipliers on linear data).
+    const temp = r.wb.temp / 100;
+    const tint = r.wb.tint / 100;
+    const mul: [number, number, number] = [Math.pow(2, temp * 0.55), Math.pow(2, -tint * 0.35), Math.pow(2, -temp * 0.75)];
+    const norm = 0.2126 * mul[0] + 0.7152 * mul[1] + 0.0722 * mul[2];
+    gl.uniform3f(P.u("wbMul"), mul[0] / norm, mul[1] / norm, mul[2] / norm);
+    gl.uniform1i(P.u("neutral"), before ? 1 : 0);
+    // RAW: base curve and a baseline exposure (like Lightroom's camera profiles), so an untouched RAW
+    // looks roughly like the camera JPEG instead of flat and dark linear data.
+    gl.uniform1f(P.u("uBase"), this.src?.kind === "raw" ? 0.32 : 0);
+    gl.uniform1f(P.u("uBaseGain"), this.src?.kind === "raw" ? Math.pow(2, 0.6) : 1);
+    gl.uniform1f(P.u("uExp"), b.exposure);
+    gl.uniform1f(P.u("uCon"), b.contrast / 100);
+    gl.uniform1f(P.u("uHigh"), b.highlights / 100);
+    gl.uniform1f(P.u("uShad"), b.shadows / 100);
+    gl.uniform1f(P.u("uWhite"), b.whites / 100);
+    gl.uniform1f(P.u("uBlack"), b.blacks / 100);
+    gl.uniform1f(P.u("uTex"), b.texture / 100);
+    gl.uniform1f(P.u("uClar"), b.clarity / 100);
+    gl.uniform1f(P.u("uDehaze"), b.dehaze / 100);
+    gl.uniform1f(P.u("uVib"), b.vibrance / 100);
+    gl.uniform1f(P.u("uSat"), b.saturation / 100);
+    const centers = HSL_BANDS.map((x) => x.hue);
+    const widths = centers.map((c, i) => {
+      const prev = centers[(i + 7) % 8];
+      const next = centers[(i + 1) % 8];
+      const d1 = (c - prev + 360) % 360;
+      const d2 = (next - c + 360) % 360;
+      return Math.max(d1, d2) * 1.05;
+    });
+    gl.uniform1fv(P.u("hueC"), centers);
+    gl.uniform1fv(P.u("hueW"), widths);
+    gl.uniform1fv(P.u("hHue"), r.hsl.hue.map((v) => v / 100));
+    gl.uniform1fv(P.u("hSat"), r.hsl.sat.map((v) => v / 100));
+    gl.uniform1fv(P.u("hLum"), r.hsl.lum.map((v) => v / 100));
+    this.draw();
+    gl.bindTexture(gl.TEXTURE_2D, t.tex);
+    gl.generateMipmap(gl.TEXTURE_2D);
+  }
+
+  /** Output → source matrix for the current source (normalised coordinates). */
+  matrix(r: Full, frame = false): Affine {
+    return outputToSource(r.geo, this.src!.w, this.src!.h, !frame);
+  }
+
+  /** Aspect-correct output size (in source pixels). */
+  outputSize(r: Full, frame = false) {
+    return outputSize(r.geo, this.src!.w, this.src!.h, !frame);
+  }
+
+  render(r: Full, opt: RenderOptions) {
+    if (!this.src) return;
+    const gl = this.gl;
+    this.colorPass(r, !!opt.before);
+    if (this.canvas.width !== opt.width) this.canvas.width = opt.width;
+    if (this.canvas.height !== opt.height) this.canvas.height = opt.height;
+
+    const P = this.pOut;
+    gl.useProgram(P.p);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, opt.width, opt.height);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.color!.tex);
+    gl.uniform1i(P.u("img"), 0);
+    gl.uniform2f(P.u("srcTexel"), 1 / this.src.w, 1 / this.src.h);
+    const m = this.matrix(r, opt.frame);
+    // mat3 column-major: columns (a, d, 0), (b, e, 0), (c, f, 1)
+    gl.uniformMatrix3fv(P.u("geo"), false, [m[0], m[3], 0, m[1], m[4], 0, m[2], m[5], 1]);
+    gl.uniform2f(P.u("outSize"), opt.width, opt.height);
+    const scale = Math.max(this.src.w, this.src.h) / opt.fullLong; // proxy px per full-res px
+    const before = !!opt.before;
+    gl.uniform1f(P.u("sharpAmt"), before ? 0 : r.detail.sharpen / 100);
+    gl.uniform1f(P.u("sharpPx"), r.detail.radius * scale);
+    gl.uniform1f(P.u("sharpThr"), ((100 - r.detail.detail) / 100) * 0.03);
+    gl.uniform1f(P.u("vigAmt"), before ? 0 : r.effects.vignette / 100);
+    gl.uniform1f(P.u("vigMid"), r.effects.midpoint / 100);
+    gl.uniform1f(P.u("grainAmt"), before ? 0 : r.effects.grain / 100);
+    // grain size ~1.6 full-res pixels, in this render's pixels
+    const outFull = outputSize(r.geo, this.src.w, this.src.h, !opt.frame);
+    gl.uniform1f(P.u("grainScale"), Math.max(1, ((1.6 * opt.width) / outFull.w) * scale));
+    const bg = opt.background ?? [0.078, 0.086, 0.106];
+    gl.uniform3f(P.u("bg"), bg[0], bg[1], bg[2]);
+    this.draw();
+  }
+
+  /** RGB + luminance histogram (256 bins each) of the current drawing buffer, sampled sparsely. */
+  histogram(): { r: Uint32Array; g: Uint32Array; b: Uint32Array; max: number } {
+    const gl = this.gl;
+    const w = this.canvas.width;
+    const h = this.canvas.height;
+    const px = new Uint8Array(w * h * 4);
+    gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    const r = new Uint32Array(256);
+    const g = new Uint32Array(256);
+    const b = new Uint32Array(256);
+    const step = Math.max(1, Math.floor((w * h) / 120000)) * 4;
+    for (let i = 0; i < px.length; i += step) {
+      r[px[i]]++;
+      g[px[i + 1]]++;
+      b[px[i + 2]]++;
+    }
+    let max = 1;
+    for (let i = 1; i < 255; i++) max = Math.max(max, r[i], g[i], b[i]);
+    return { r, g, b, max };
+  }
+
+  dispose() {
+    const gl = this.gl;
+    if (this.srcTex) gl.deleteTexture(this.srcTex);
+    gl.deleteTexture(this.lutTex);
+    for (const t of this.pyramid) this.freeTarget(t);
+    this.freeTarget(this.color);
+    gl.getExtension("WEBGL_lose_context")?.loseContext();
+  }
+}

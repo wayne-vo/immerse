@@ -1,0 +1,107 @@
+import { useEffect } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Loader2, Settings as SettingsIcon } from "lucide-react";
+import { api, type Status } from "./lib/api";
+import { setState, useApp } from "./lib/store";
+import { useScopeAssets } from "./lib/assets";
+import { JobsPanel, SettingsDialog } from "./components/dialogs";
+import { cn, IconButton, Toaster } from "./components/ui";
+import { Library } from "./pages/Library";
+import { Develop } from "./pages/Develop";
+import { Login, Logo } from "./pages/Login";
+
+export function App() {
+  const qc = useQueryClient();
+  const auth = useQuery({
+    queryKey: ["auth"],
+    queryFn: () => api<{ setup: boolean; canSetup: boolean; loggedIn: boolean }>("/api/auth/state"),
+    staleTime: Infinity,
+  });
+  useEffect(() => {
+    const h = () => void qc.invalidateQueries({ queryKey: ["auth"] });
+    window.addEventListener("immerse:logout", h);
+    return () => window.removeEventListener("immerse:logout", h);
+  }, [qc]);
+
+  if (auth.isLoading)
+    return (
+      <div className="flex h-full items-center justify-center text-muted">
+        <Loader2 className="size-5 animate-spin" />
+      </div>
+    );
+  if (!auth.data?.loggedIn)
+    return (
+      <Login
+        setup={!!auth.data?.setup}
+        canSetup={!!auth.data?.canSetup}
+        onDone={() => {
+          void qc.invalidateQueries();
+        }}
+      />
+    );
+  return <Shell />;
+}
+
+function Shell() {
+  const module = useApp((s) => s.module);
+  const settingsOpen = useApp((s) => s.settingsOpen);
+  const status = useQuery({ queryKey: ["status"], queryFn: () => api<Status>("/api/status") });
+  useScopeAssets();
+  useEffect(() => {
+    if (status.data && !status.data.configured) setState({ settingsOpen: true });
+  }, [status.data]);
+
+  // Global module shortcuts like Lightroom: G = grid (library), D = develop.
+  useEffect(() => {
+    const h = (e: KeyboardEvent) => {
+      if ((e.target as HTMLElement)?.closest("input, textarea, [contenteditable]")) return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === "g") setState({ module: "library" });
+      if (e.key === "d") setState((s) => (s.current ? { module: "develop" } : {}));
+    };
+    window.addEventListener("keydown", h);
+    return () => window.removeEventListener("keydown", h);
+  }, []);
+
+  return (
+    <div className="flex h-full flex-col">
+      <header className="flex h-12 shrink-0 items-center gap-3 border-b border-line bg-bg/60 px-4">
+        <Logo size={24} />
+        <span className="font-display text-[15px] font-bold tracking-tight">
+          <span className="text-gradient">Immerse</span>
+        </span>
+        {status.data && !status.data.ok && status.data.configured && (
+          <span className="rounded-full bg-danger-soft px-2.5 py-0.5 text-[11px] text-danger">Immich nicht erreichbar</span>
+        )}
+        <div className="flex-1" />
+        <nav className="flex items-center gap-1 rounded-xl bg-surface-2/70 p-1">
+          {(
+            [
+              ["library", "Bibliothek", "G"],
+              ["develop", "Entwickeln", "D"],
+            ] as const
+          ).map(([id, label, key]) => (
+            <button
+              key={id}
+              title={`${label} (${key})`}
+              onClick={() => setState((s) => (id === "develop" && !s.current ? {} : { module: id }))}
+              className={cn(
+                "rounded-lg px-3.5 py-1 text-[13px] font-semibold transition",
+                module === id ? "bg-surface-3 text-fg shadow-card" : "text-muted hover:text-fg",
+              )}
+            >
+              {label}
+            </button>
+          ))}
+        </nav>
+        <IconButton title="Einstellungen" onClick={() => setState({ settingsOpen: true })}>
+          <SettingsIcon className="size-4" />
+        </IconButton>
+      </header>
+      <main className="min-h-0 flex-1">{module === "library" ? <Library /> : <Develop />}</main>
+      <SettingsDialog open={settingsOpen} onClose={() => setState({ settingsOpen: false })} />
+      <JobsPanel />
+      <Toaster />
+    </div>
+  );
+}

@@ -1,0 +1,15 @@
+{
+  "name": "immerse",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Self-hosted RAW editor on top of Immich – a Lightroom replacement for the home network.",
+  "type": "module",
+  "workspaces": ["server", "web"],
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "dev": "npm run dev -w server & npm run dev -w web",
+    "build": "npm run build -w web && npm run build -w server",
+    "typecheck": "npm run typecheck -w server && npm run typecheck -w web",
+    "start": "npm run start -w server"
+  }
+}
