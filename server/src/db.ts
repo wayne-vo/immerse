@@ -210,6 +210,8 @@ export interface Settings {
   trashOriginal: boolean;
   /** API key of the user's own ElevenLabs account for external AI retouching (never sent to the browser). */
   elevenlabsKey: string;
+  /** API key of the user's own fal.ai account (Flux Fill), preferred over ElevenLabs when set. */
+  falKey: string;
 }
 
 const DEFAULTS: Settings = {
@@ -219,6 +221,7 @@ const DEFAULTS: Settings = {
   jpegQuality: 92,
   trashOriginal: true,
   elevenlabsKey: "",
+  falKey: "",
 };
 
 export function getSettings(userId: number): Settings {

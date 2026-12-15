@@ -41,8 +41,8 @@ app.get("/api/health", (c) => c.json({ ok: true, version: VERSION }));
 // ---- Settings -------------------------------------------------------------------------
 
 function publicSettings(s: Settings) {
-  const { apiKey, elevenlabsKey, ...rest } = s;
-  return { ...rest, hasApiKey: !!apiKey, hasElevenlabsKey: !!elevenlabsKey };
+  const { apiKey, elevenlabsKey, falKey, ...rest } = s;
+  return { ...rest, hasApiKey: !!apiKey, hasElevenlabsKey: !!elevenlabsKey, hasFalKey: !!falKey };
 }
 
 app.get("/api/settings", (c) => c.json(publicSettings(getSettings(uid()))));

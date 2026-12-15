@@ -129,7 +129,7 @@ export async function removeArea(
   w: number,
   h: number,
   mask: Uint8Array,
-  opt: { mat?: boolean; external?: { prompt?: string } } = {},
+  opt: { mat?: boolean; external?: { prompt?: string; kind?: string } } = {},
 ): Promise<Spot | null> {
   const bb = bounds(mask, w, 0, 0, w, h);
   if (!bb) return null;
@@ -243,7 +243,8 @@ export async function removeArea(
   const all = bounds(grown, rw, 0, 0, rw, rh)!;
   const whole = [all[0], all[1], all[2] + 1, all[3] + 1];
   /** External AI: one crop with generous context, sized to one of the provider's aspect ratios. */
-  const fillExt = async (prompt?: string) => {
+  const fillExt = async (prompt: string | undefined, kind: string | undefined) => {
+    const flux = kind === "fal";
     const long = Math.max(whole[2] - whole[0], whole[3] - whole[1]);
     const m = Math.max(128, Math.round(long * 0.6));
     let c = [Math.max(0, whole[0] - m), Math.max(0, whole[1] - m), Math.min(rw, whole[2] + m), Math.min(rh, whole[3] + m)];
@@ -253,8 +254,10 @@ export async function removeArea(
     });
     const want = (c[2] - c[0]) / (c[3] - c[1]);
     const pick = ratios.reduce((best, x) => (Math.abs(Math.log(x.v / want)) < Math.abs(Math.log(best.v / want)) ? x : best));
-    // grow the shorter side towards the ratio inside the region, pad the rest
-    if (want < pick.v) {
+    // grow the shorter side towards the ratio inside the region, pad the rest (Flux takes any size)
+    if (flux) {
+      /* keep the crop */
+    } else if (want < pick.v) {
       const add = Math.round((c[3] - c[1]) * pick.v) - (c[2] - c[0]);
       const l = Math.min(c[0], Math.floor(add / 2));
       const r = Math.min(rw - c[2], add - l);
@@ -267,12 +270,13 @@ export async function removeArea(
     }
     const cw = c[2] - c[0];
     const ch = c[3] - c[1];
-    const pw = Math.max(cw, Math.round(ch * pick.v));
-    const ph = Math.max(ch, Math.round(cw / pick.v));
+    const pw = flux ? cw : Math.max(cw, Math.round(ch * pick.v));
+    const ph = flux ? ch : Math.max(ch, Math.round(cw / pick.v));
     const img = new ImageData(pw, ph);
     const msk = new ImageData(pw, ph);
     const hole = new Uint8Array(cw * ch);
     const known = new ImageData(cw, ch);
+    // ElevenLabs: transparent = may change; Flux: white on black
     for (let i = 0; i < pw * ph; i++) msk.data[i * 4 + 3] = 255;
     for (let y = 0; y < ch; y++) {
       for (let x = 0; x < cw; x++) {
@@ -280,13 +284,17 @@ export async function removeArea(
         img.data.set(work.data.subarray(i * 4, i * 4 + 4), (y * pw + x) * 4);
         known.data.set(work.data.subarray(i * 4, i * 4 + 4), (y * cw + x) * 4);
         hole[y * cw + x] = todo[i];
-        if (todo[i]) msk.data[(y * pw + x) * 4 + 3] = 0;
+        if (todo[i]) {
+          if (flux) msk.data.fill(255, (y * pw + x) * 4, (y * pw + x) * 4 + 3);
+          else msk.data[(y * pw + x) * 4 + 3] = 0;
+        }
       }
     }
     const res2k = Math.max(pw, ph) > 1400;
-    const s = Math.min(1, (res2k ? 2048 : 1024) / Math.max(pw, ph));
-    const sw = Math.max(16, Math.round(pw * s));
-    const sh = Math.max(16, Math.round(ph * s));
+    // Flux is billed per started megapixel: stay within 2 MP (sizes in steps of 16)
+    const s = flux ? Math.min(1, Math.sqrt(1.98e6 / (pw * ph))) : Math.min(1, (res2k ? 2048 : 1024) / Math.max(pw, ph));
+    const sw = flux ? Math.max(64, Math.floor((pw * s) / 16) * 16) : Math.max(16, Math.round(pw * s));
+    const sh = flux ? Math.max(64, Math.floor((ph * s) / 16) * 16) : Math.max(16, Math.round(ph * s));
     const res = await fetch("/api/ext/inpaint", {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -299,9 +307,7 @@ export async function removeArea(
       }),
     });
     if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? `Externe KI fehlgeschlagen (${res.status})`);
-    const used = res.headers.get("x-credits-used");
-    const left = res.headers.get("x-credits-left");
-    lastExternal = { used: used ? Number(used) : null, left: left ? Number(left) : null };
+    lastExternal = { cost: res.headers.get("x-cost") || null, left: res.headers.get("x-left") || null };
     const full = await pixelsOf(await res.blob(), pw, ph);
     const out = new ImageData(cw, ch);
     for (let y = 0; y < ch; y++) out.data.set(full.data.subarray(y * pw * 4, (y * pw + cw) * 4), y * cw * 4);
@@ -329,7 +335,7 @@ export async function removeArea(
   for (let y = whole[1]; y < whole[3]; y += CELL)
     for (let x = whole[0]; x < whole[2]; x += CELL) cells.push([x, y, Math.min(whole[2], x + CELL), Math.min(whole[3], y + CELL)]);
   if (opt.external) {
-    await fillExt(opt.external.prompt);
+    await fillExt(opt.external.prompt, opt.external.kind);
   } else if (opt.mat && scaleFor(tMax) < MAT_BELOW) {
     // thick object: MAT over the whole object, then thin parts (poles, edges) again with LaMa at full detail,
     // because MAT tends to invent objects in narrow, structured areas
@@ -521,15 +527,28 @@ function addGrain(orig: ImageData, out: ImageData, mask: Uint8Array, w: number, 
 const MAT_EDGE = 512;
 /** Aspect ratios the external provider accepts. */
 const EXT_RATIOS = ["1:1", "4:5", "5:4", "3:4", "4:3", "2:3", "3:2", "1:2", "2:1", "9:16", "16:9", "21:9", "1:3", "3:1"];
-/** Credits of the last external edit (null = unknown) and what is left. */
-export let lastExternal: { used: number | null; left: number | null } | null = null;
+/** Cost of the last external edit and what is left, as display text (null = unknown). */
+export let lastExternal: { cost: string | null; left: string | null } | null = null;
 
 export interface ExtStatus {
   configured: boolean;
+  hasFal?: boolean;
+  hasElevenlabs?: boolean;
+  /** active provider: fal.ai is preferred when both keys are set */
+  kind?: "fal" | "elevenlabs";
   provider?: string;
   credits?: { used: number; limit: number; reset: number | null; tier: string | null };
-  lastCost?: number | null;
+  balance?: { amount: number; currency: string } | null;
+  lastCost?: string | null;
   error?: string;
+}
+
+/** Remaining money/credits as display text. */
+export function extLeft(e: ExtStatus | undefined) {
+  if (e?.balance)
+    return `${e.balance.amount.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${e.balance.currency === "USD" ? "$" : e.balance.currency}`;
+  if (e?.credits) return `${(e.credits.limit - e.credits.used).toLocaleString("de-DE")} Credits`;
+  return null;
 }
 export const extStatus = () => api<ExtStatus>("/api/ext/status");
 /** MAT only for objects LaMa would have to scale below this (thick holes). */

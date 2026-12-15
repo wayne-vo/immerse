@@ -30,7 +30,7 @@ import {
   Brush,
   Pointer,
 } from "lucide-react";
-import { aiStatus, extStatus, lastExternal, loadPatch, loadPatches, maskUrl, removeArea, segment, strokeMask, type Patch } from "../lib/ai";
+import { aiStatus, extLeft, extStatus, lastExternal, loadPatch, loadPatches, maskUrl, removeArea, segment, strokeMask, type Patch } from "../lib/ai";
 import { AiOverlay, type AiStroke } from "../components/develop/AiOverlay";
 import { api, saveRecipe, thumbUploaded, thumbUrl, type AssetInfo } from "../lib/api";
 import { applyToMany, copySettings, DEFAULT_COPY_GROUPS, fetchRecipes, pasteSettings } from "../lib/actions";
@@ -638,10 +638,16 @@ export function Develop() {
     const mask = strokeMask(aiSel.strokes, aiSel.sam, W, H);
     setAiBusy(useExt ? `${ext?.provider ?? "Externe KI"} arbeitet …` : "KI entfernt …");
     try {
-      const spot = await removeArea(spotData(), W, H, mask, useExt ? { external: { prompt: extPrompt } } : { mat: !!ai?.models?.includes("mat") });
+      const spot = await removeArea(
+        spotData(),
+        W,
+        H,
+        mask,
+        useExt ? { external: { prompt: extPrompt, kind: ext?.kind } } : { mat: !!ai?.models?.includes("mat") },
+      );
       if (useExt) {
         void refetchExt();
-        if (lastExternal?.used != null) toast(`Edit hat ${lastExternal.used.toLocaleString("de-DE")} Credits gekostet`, "success");
+        if (lastExternal?.cost) toast(`Edit hat ${lastExternal.cost.replace(" USD", " $")} gekostet`, "success");
       }
       if (!spot) return;
       const p = await loadPatch(spot.patch!);
@@ -679,7 +685,7 @@ export function Develop() {
     }
   };
   const aiHas = aiSel.strokes.length > 0 || !!aiSel.sam;
-  const credits = ext?.credits ? ext.credits.limit - ext.credits.used : null;
+  const left = extLeft(ext);
   const aiBar = (
     <>
       {ext?.configured && ai?.available && (
@@ -728,11 +734,7 @@ export function Develop() {
             className="h-7 w-56 rounded-md border border-line bg-surface-2 px-2 text-[12px] text-fg placeholder:text-subtle touch:h-9"
           />
           <span className="text-subtle">
-            {ext?.error
-              ? ext.error
-              : credits != null
-                ? `Guthaben ${credits.toLocaleString("de-DE")} Credits${ext?.lastCost ? ` · letzter Edit ${ext.lastCost.toLocaleString("de-DE")}` : ""}`
-                : ""}
+            {ext?.error ? ext.error : left ? `Guthaben ${left}${ext?.lastCost ? ` · letzter Edit ${ext.lastCost.replace(" USD", " $")}` : ""}` : ""}
           </span>
         </>
       )}
