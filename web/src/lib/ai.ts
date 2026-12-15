@@ -129,7 +129,7 @@ export async function removeArea(
   w: number,
   h: number,
   mask: Uint8Array,
-  opt: { mat?: boolean; external?: { prompt?: string; kind?: string } } = {},
+  opt: { mat?: boolean; external?: { prompt?: string; kind?: string; localThin?: boolean } } = {},
 ): Promise<Spot | null> {
   const bb = bounds(mask, w, 0, 0, w, h);
   if (!bb) return null;
@@ -334,12 +334,8 @@ export async function removeArea(
   const cells: number[][] = [];
   for (let y = whole[1]; y < whole[3]; y += CELL)
     for (let x = whole[0]; x < whole[2]; x += CELL) cells.push([x, y, Math.min(whole[2], x + CELL), Math.min(whole[3], y + CELL)]);
-  if (opt.external) {
-    await fillExt(opt.external.prompt, opt.external.kind);
-  } else if (opt.mat && scaleFor(tMax) < MAT_BELOW) {
-    // thick object: MAT over the whole object, then thin parts (poles, edges) again with LaMa at full detail,
-    // because MAT tends to invent objects in narrow, structured areas
-    await fill(cropAround(whole, tMax).c, whole, 1, true);
+  /** Refill thin cells (poles, cables, edges) with LaMa at full detail; generative models invent objects there. */
+  const refillThin = async () => {
     for (const b of cells) {
       const t = cellThick(b);
       if (!t || scaleFor(t) < MAT_BELOW) continue;
@@ -347,6 +343,15 @@ export async function removeArea(
       const { c, s } = cropAround(b, t);
       await fill(c, b, s);
     }
+  };
+  if (opt.external) {
+    await fillExt(opt.external.prompt, opt.external.kind);
+    // a long, thin mask reads as "pole" to Flux & co.; without a wish LaMa fills those parts again
+    if (opt.external.localThin && !opt.external.prompt?.trim()) await refillThin();
+  } else if (opt.mat && scaleFor(tMax) < MAT_BELOW) {
+    // thick object: MAT over the whole object, then thin parts again with LaMa
+    await fill(cropAround(whole, tMax).c, whole, 1, true);
+    await refillThin();
   } else {
     const one = cropAround(whole, tMax);
     if (Math.max(one.c[2] - one.c[0], one.c[3] - one.c[1]) * one.s <= TILE_MAX) {
