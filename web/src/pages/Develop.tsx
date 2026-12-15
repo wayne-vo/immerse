@@ -643,7 +643,7 @@ export function Develop() {
         W,
         H,
         mask,
-        useExt ? { external: { prompt: extPrompt, kind: ext?.kind } } : { mat: !!ai?.models?.includes("mat") },
+        useExt ? { external: { prompt: extPrompt, kind: ext?.kind, localThin: !!ai?.available } } : { mat: !!ai?.models?.includes("mat") },
       );
       if (useExt) {
         void refetchExt();

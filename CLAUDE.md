@@ -18,7 +18,7 @@
   Tablet 6144) und tauscht die Quelle, sobald keine KI-Auswahl offen ist. Doppeltippen/„1:1“ = Pixel des Originals.
 - Bereichsreparatur-Modi (`heal.ts`): remove (Standard, „Entfernen“: Füllung aus dem Ring + nur Feinstruktur der
   Quelle, ganzzahliger Versatz), heal, clone, ai. Bestehende Modi nicht verändern (gespeicherte Rezepte).
-  „Entfernen“ hat den Schalter Normal/KI: KI füllt den Pinselkreis per LaMa (`aiCircle`, ergibt Spot `mode:"ai"`).
+  Nach externer KI (ohne Wunsch-Text) füllt LaMa dünne Zellen neu, sonst malt Flux dort Masten. „Entfernen“ hat den Schalter Normal/KI: KI füllt den Pinselkreis per LaMa (`aiCircle`, ergibt Spot `mode:"ai"`).
 - KI-Retusche (`server/src/ai.ts`, `web/src/lib/ai.ts`): optionaler Container `iopaint/` (Compose-Profil `ai`,
   IOPaint 1.6, LaMa + SAM 2.1 tiny, CPU). Server reicht nur durch (`/api/ai/*`, eine Anfrage zur Zeit). Ergebnis =
   Patch-PNG (sRGB + Alpha-Maske) unter `data/patches/<userId>/`, im Rezept als Spot `mode:"ai"` mit `patch`/`rect`;
