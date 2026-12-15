@@ -6,7 +6,7 @@ import { clearFinished, finalize, useFinalQueue } from "../lib/actions";
 import { GROUPS, GROUP_LABEL, LOCAL_GROUPS, type Group } from "../lib/engine/recipe";
 import { Button, Checkbox, cn, Field, Input, Modal, Toggle, toast } from "./ui";
 import { SecuritySettings } from "./Security";
-import { extStatus } from "../lib/ai";
+import { extLeft, extStatus } from "../lib/ai";
 
 /** Lightroom's "Einstellungen kopieren/synchronisieren" dialog: pick the groups. */
 export function GroupDialog({
@@ -355,13 +355,13 @@ function ImmichSettings({ open }: { open: boolean }) {
 function ExternalAiSettings() {
   const qc = useQueryClient();
   const { data: ext, isFetching } = useQuery({ queryKey: ["ext-status"], queryFn: extStatus });
-  const [key, setKey] = useState("");
+  const [keys, setKeys] = useState({ fal: "", elevenlabs: "" });
   const [saving, setSaving] = useState(false);
   const run = async (fn: () => Promise<unknown>, done: string) => {
     setSaving(true);
     try {
       await fn();
-      setKey("");
+      setKeys({ fal: "", elevenlabs: "" });
       await qc.invalidateQueries({ queryKey: ["ext-status"] });
       toast(done, "success");
     } catch (e) {
@@ -370,62 +370,77 @@ function ExternalAiSettings() {
       setSaving(false);
     }
   };
-  const c = ext?.credits;
-  return (
-    <div className="space-y-4">
-      <H3 first>Externe KI (ElevenLabs)</H3>
-      <p className="text-[12px] text-muted">
-        Zusätzlich zur lokalen KI kann das Werkzeug „KI“ Flächen über dein eigenes ElevenLabs-Konto füllen (Bild-API, ab Pro-Abo). Jeder Edit kostet Credits
-        deines Kontos.
-      </p>
-      <Field
-        label="API-Schlüssel"
-        hint="In ElevenLabs: Entwickler → API-Schlüssel. Der Schlüssel bleibt auf deinem Server und wird nie an den Browser geschickt."
-      >
+  const left = extLeft(ext);
+  const provider = (p: "fal" | "elevenlabs", label: string, hint: string, has?: boolean) => (
+    <div className="space-y-2">
+      <Field label={`${label} – API-Schlüssel`} hint={hint}>
         <Input
           type="password"
           autoComplete="off"
-          value={key}
-          onChange={(e) => setKey(e.target.value)}
-          placeholder={ext?.configured ? "•••••••• (gespeichert, leer lassen zum Behalten)" : "Schlüssel einfügen"}
+          value={keys[p]}
+          onChange={(e) => setKeys({ ...keys, [p]: e.target.value })}
+          placeholder={has ? "•••••••• (gespeichert, leer lassen zum Behalten)" : "Schlüssel einfügen"}
         />
       </Field>
-      {ext?.configured && (
-        <div className={cn("flex items-center gap-2 rounded-xl px-3 py-2 text-[12px]", c ? "bg-success-soft text-success" : "bg-surface-2 text-muted")}>
-          {isFetching ? <Loader2 className="size-4 animate-spin" /> : c ? <CheckCircle2 className="size-4" /> : <CircleAlert className="size-4" />}
-          {c
-            ? `Verbunden${c.tier ? ` (${c.tier})` : ""} · Guthaben ${(c.limit - c.used).toLocaleString("de-DE")} von ${c.limit.toLocaleString("de-DE")} Credits` +
-              (c.reset ? ` · neu ab ${new Date(c.reset * 1000).toLocaleDateString("de-DE")}` : "") +
-              (ext.lastCost ? ` · letzter Edit ${ext.lastCost.toLocaleString("de-DE")} Credits` : "")
-            : (ext.error ?? "Keine Verbindung")}
-        </div>
-      )}
-      <p className="text-[12px] text-subtle">
-        Datenschutz: Gesendet wird nur ein Ausschnitt um die markierte Stelle samt Maske, ohne EXIF- und GPS-Daten. ElevenLabs verarbeitet ihn mit einem
-        OpenAI-Bildmodell und löscht direkt mitgeschickte Bilder laut Dokumentation nach der Bearbeitung.
-      </p>
-      <div className="flex justify-between gap-2 border-t border-line pt-3">
-        {ext?.configured ? (
+      <div className="flex justify-end gap-2">
+        {has && (
           <Button
             variant="ghost"
             size="sm"
             disabled={saving}
-            onClick={() => confirm("Externe KI trennen? Der Schlüssel wird gelöscht.") && void run(() => api("/api/ext/key", { method: "DELETE" }), "Getrennt")}
+            onClick={() =>
+              confirm(`${label} trennen? Der Schlüssel wird gelöscht.`) && void run(() => api(`/api/ext/key?provider=${p}`, { method: "DELETE" }), "Getrennt")
+            }
           >
             Trennen
           </Button>
-        ) : (
-          <span />
         )}
         <Button
+          size="sm"
           variant="primary"
           loading={saving}
-          disabled={!key.trim()}
-          onClick={() => void run(() => api("/api/ext/key", { method: "PUT", json: { key } }), "Verbunden")}
+          disabled={!keys[p].trim()}
+          onClick={() => void run(() => api("/api/ext/key", { method: "PUT", json: { provider: p, key: keys[p] } }), "Verbunden")}
         >
           Speichern
         </Button>
       </div>
+    </div>
+  );
+  return (
+    <div className="space-y-4">
+      <H3 first>Externe KI</H3>
+      <p className="text-[12px] text-muted">
+        Zusätzlich zur lokalen KI kann das Werkzeug „KI“ Flächen über dein eigenes Konto bei einem KI-Dienst füllen. Bezahlt wird dort pro Edit. Ist fal.ai
+        eingetragen, nimmt Immerse fal.ai.
+      </p>
+      {ext?.configured && (
+        <div className={cn("flex items-center gap-2 rounded-xl px-3 py-2 text-[12px]", left ? "bg-success-soft text-success" : "bg-surface-2 text-muted")}>
+          {isFetching ? <Loader2 className="size-4 animate-spin" /> : left ? <CheckCircle2 className="size-4" /> : <CircleAlert className="size-4" />}
+          {ext.error
+            ? `${ext.provider}: ${ext.error}`
+            : `Aktiv: ${ext.provider}` +
+              (left ? ` · Guthaben ${left}` : " · Guthaben unbekannt (Schlüssel ohne Leserecht)") +
+              (ext.credits?.reset ? ` · neu ab ${new Date(ext.credits.reset * 1000).toLocaleDateString("de-DE")}` : "") +
+              (ext.lastCost ? ` · letzter Edit ${ext.lastCost.replace(" USD", " $")}` : "")}
+        </div>
+      )}
+      {provider(
+        "fal",
+        "fal.ai (Flux Fill)",
+        "fal.ai → Dashboard → Keys → Add key (Rechte „API“, fürs Guthaben „Billing“ bzw. Read). Kosten: 5 Cent pro angefangenem Megapixel, Immerse schickt höchstens 2 MP.",
+        ext?.hasFal,
+      )}
+      {provider(
+        "elevenlabs",
+        "ElevenLabs",
+        "Braucht ein Pro-Abo. ElevenLabs → Developers → API Keys, Rechte „Bildgenerierung“ und „User: Lesen“.",
+        ext?.hasElevenlabs,
+      )}
+      <p className="text-[12px] text-subtle">
+        Datenschutz: Gesendet wird nur ein Ausschnitt um die markierte Stelle samt Maske, ohne EXIF- und GPS-Daten. Die Schlüssel bleiben auf deinem Server und
+        werden nie an den Browser geschickt.
+      </p>
     </div>
   );
 }
