@@ -33,6 +33,11 @@
   (verschmiert, 37 s), MI-GAN (Artefakte). Lange Objekte in Zellen
   (`CELL` 512 px, Eingabe ≤ `TILE_MAX` 1024), bereits gefüllte Zellen dienen als Kontext. Kontext = 2 × Dicke.
   SAM-Masken werden geglättet und um ~2 SAM-Pixel erweitert. Patches alpha-gewichtet einsetzen (heal.ts).
+- Externe KI (`server/src/external.ts`): ElevenLabs-Bild-API (`POST /v1/flows/image`, `gpt-image-2`, Bild +
+  Maske inline als PNG, transparent = darf geändert werden; Ergebnis per `GET /v1/flows/image/:id` abfragen).
+  Schlüssel je Benutzer in `user_settings.elevenlabsKey`, nie an den Browser. Kosten = Differenz von
+  `/v1/user/subscription` vorher/nachher. Browser schickt nur einen Ausschnitt in einem erlaubten Seitenverhältnis
+  (`EXT_RATIOS`, notfalls aufgefüllt). Test ohne Konto: `ELEVENLABS_URL` auf eine Nachbildung zeigen lassen.
 - Deploy: Push auf `main` → CT 184 baut innerhalb von 2 Minuten neu (immerse-deploy.timer). Kein CI nötig.
   PRs direkt mergen (Projektvorgabe).
 - Secrets nie ins Repo: Immich-Adressen und API-Key stehen je Benutzer in der App-Datenbank (`user_settings`).

@@ -12,6 +12,7 @@ import { db, getSettings, saveSettings, type Settings } from "./db.js";
 import { cacheUsage, developed, type DevelopSize } from "./develop.js";
 import { enqueue, listJobs } from "./finalize.js";
 import { aiRoutes } from "./ai.js";
+import { externalRoutes } from "./external.js";
 import { libraryRoutes } from "./library.js";
 import { cleanUrl, immichFetch, immichJson, ImmichError, resolveBase, isRawName, isWebImage, type ImmichAlbum, type ImmichAsset } from "./immich.js";
 
@@ -31,6 +32,7 @@ app.use("/api/*", requireAuth);
 authRoutes(app);
 libraryRoutes(app);
 aiRoutes(app);
+externalRoutes(app);
 app.use("/api/recipes*", compress());
 app.use("/api/assets/search", compress());
 
@@ -39,8 +41,8 @@ app.get("/api/health", (c) => c.json({ ok: true, version: VERSION }));
 // ---- Settings -------------------------------------------------------------------------
 
 function publicSettings(s: Settings) {
-  const { apiKey, ...rest } = s;
-  return { ...rest, hasApiKey: !!apiKey };
+  const { apiKey, elevenlabsKey, ...rest } = s;
+  return { ...rest, hasApiKey: !!apiKey, hasElevenlabsKey: !!elevenlabsKey };
 }
 
 app.get("/api/settings", (c) => c.json(publicSettings(getSettings(uid()))));
