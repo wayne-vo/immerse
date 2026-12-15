@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Calendar, ChevronRight, Folder, Heart, Images, Loader2, SlidersHorizontal, Star } from "lucide-react";
-import { api, type Album, type AssetInfo, type Scope } from "../lib/api";
+import { Calendar, ChevronRight, Heart, Images, Loader2, SlidersHorizontal, Star } from "lucide-react";
+import { api, type AssetInfo } from "../lib/api";
 import { scopeTitle } from "../lib/assets";
 import { pasteSettings } from "../lib/actions";
 import { getState, selectClick, setState, targets, useApp, visibleAssets } from "../lib/store";
 import { BulkSection, PresetList, applyPreset, currentRecipeFromServer } from "../components/QuickPanel";
 import { Thumb } from "../components/Thumb";
+import { AlbumTree, ScopeItem } from "../components/Albums";
 import { cn, Section, Toggle } from "../components/ui";
 
 export function Library() {
@@ -25,31 +26,8 @@ export function Library() {
   );
 }
 
-function sameScope(a: Scope, b: Scope) {
-  return JSON.stringify(a) === JSON.stringify(b);
-}
-
-function ScopeItem({ scope, icon, label, count }: { scope: Scope; icon?: React.ReactNode; label: string; count?: number }) {
-  const cur = useApp((s) => s.scope);
-  const active = sameScope(cur, scope);
-  return (
-    <button
-      onClick={() => setState({ scope, selection: [] })}
-      className={cn(
-        "flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[12.5px] transition",
-        active ? "bg-accent-soft text-fg" : "text-muted hover:bg-surface-2 hover:text-fg",
-      )}
-    >
-      {icon}
-      <span className="flex-1 truncate">{label}</span>
-      {count !== undefined && <span className="text-[11px] text-subtle tabular-nums">{count}</span>}
-    </button>
-  );
-}
-
 function Catalog() {
   const months = useQuery({ queryKey: ["months"], queryFn: () => api<{ month: string; count: number }[]>("/api/months") });
-  const albums = useQuery({ queryKey: ["albums"], queryFn: () => api<Album[]>("/api/albums") });
   const years = useMemo(() => {
     const m = new Map<string, { month: string; count: number }[]>();
     for (const x of months.data ?? []) {
@@ -95,13 +73,7 @@ function Catalog() {
           </div>
         ))}
       </Section>
-      <Section title="Alben" id="albums">
-        {albums.isLoading && <Loader2 className="size-4 animate-spin text-subtle" />}
-        {albums.data?.map((a) => (
-          <ScopeItem key={a.id} scope={{ kind: "album", id: a.id, name: a.name }} icon={<Folder className="size-3.5" />} label={a.name} count={a.count} />
-        ))}
-        {albums.data && !albums.data.length && <p className="text-[12px] text-subtle">Keine Alben</p>}
-      </Section>
+      <AlbumTree />
     </>
   );
 }
@@ -178,14 +150,14 @@ function Grid() {
   return (
     <div className="flex min-w-0 flex-1 flex-col bg-canvas/60">
       <div className="flex h-11 shrink-0 items-center gap-3 border-b border-line px-4">
-        <h1 className="truncate font-display text-[14px] font-semibold whitespace-nowrap">{scopeTitle(scope)}</h1>
+        <h1 className="min-w-0 truncate font-display text-[14px] font-semibold whitespace-nowrap">{scopeTitle(scope)}</h1>
         <span className="text-[12px] whitespace-nowrap text-subtle tabular-nums">
           {list.length} Fotos{selection.length > 1 ? ` · ${selection.length} ausgewählt` : ""}
         </span>
         {loading && <Loader2 className="size-4 animate-spin text-subtle" />}
         <div className="flex-1" />
         <Toggle checked={rawOnly} onChange={(v) => setState({ rawOnly: v })} label={<span className="text-[12px] whitespace-nowrap text-muted">Nur RAW</span>} />
-        <input type="range" className="lr w-28" min={100} max={320} value={size} onChange={(e) => setSize(Number(e.target.value))} title="Miniaturgröße" />
+        <input type="range" className="lr shrink-0" style={{ width: 112 }} min={100} max={320} value={size} onChange={(e) => setSize(Number(e.target.value))} title="Miniaturgröße" />
       </div>
       <div ref={ref} className="scroll-thin relative min-h-0 flex-1 overflow-y-auto" onScroll={(e) => setVp((v) => ({ ...v, top: (e.target as HTMLDivElement).scrollTop }))}>
         <div style={{ height: rows * rowH + pad * 2 }} className="relative">

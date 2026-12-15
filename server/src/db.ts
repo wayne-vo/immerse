@@ -144,6 +144,21 @@ const migrations: (string | (() => void))[] = [
       } else for (const n of loose) fs.rmSync(path.join(thumbs, n), { force: true });
     }
   },
+
+  // v3: folders for albums (Immich has none). Nested; an album sits in at most one folder per user.
+  `CREATE TABLE album_folders (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+     parent_id INTEGER REFERENCES album_folders(id) ON DELETE CASCADE,
+     name TEXT NOT NULL,
+     created_at INTEGER NOT NULL
+   );
+   CREATE TABLE album_folder_items (
+     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+     album_id TEXT NOT NULL,
+     folder_id INTEGER NOT NULL REFERENCES album_folders(id) ON DELETE CASCADE,
+     PRIMARY KEY (user_id, album_id)
+   );`,
 ];
 
 const version = (db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version;

@@ -1,11 +1,12 @@
 import { useEffect } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Loader2, Settings as SettingsIcon } from "lucide-react";
+import { ImagePlus, Loader2, Settings as SettingsIcon } from "lucide-react";
 import { api, type AuthState, type Status } from "./lib/api";
 import { setState, useApp } from "./lib/store";
 import { useScopeAssets } from "./lib/assets";
 import { JobsPanel, SettingsDialog } from "./components/dialogs";
-import { cn, IconButton, Toaster } from "./components/ui";
+import { Button, cn, IconButton, Toaster } from "./components/ui";
+import { ImportDialog, openImport } from "./components/ImportDialog";
 import { Library } from "./pages/Library";
 import { Develop } from "./pages/Develop";
 import { Login, Logo } from "./pages/Login";
@@ -62,6 +63,24 @@ function Shell() {
     return () => window.removeEventListener("keydown", h);
   }, []);
 
+  // Files dropped anywhere on the app (from Finder, a card reader …) open the import.
+  useEffect(() => {
+    const over = (e: DragEvent) => {
+      if (e.dataTransfer?.types.includes("Files")) e.preventDefault();
+    };
+    const drop = (e: DragEvent) => {
+      if (!e.dataTransfer?.files.length || e.defaultPrevented) return;
+      e.preventDefault();
+      openImport([...e.dataTransfer.files]);
+    };
+    window.addEventListener("dragover", over);
+    window.addEventListener("drop", drop);
+    return () => {
+      window.removeEventListener("dragover", over);
+      window.removeEventListener("drop", drop);
+    };
+  }, []);
+
   return (
     <div className="flex h-full flex-col">
       <header className="flex h-12 shrink-0 items-center gap-3 border-b border-line bg-bg/60 px-4">
@@ -93,6 +112,9 @@ function Shell() {
             </button>
           ))}
         </nav>
+        <Button size="sm" onClick={() => openImport()} icon={<ImagePlus className="size-4" />} title="Fotos von Kamera, Karte oder Festplatte importieren">
+          Importieren
+        </Button>
         <IconButton title="Einstellungen" onClick={() => setState({ settingsOpen: true })}>
           <SettingsIcon className="size-4" />
         </IconButton>
@@ -100,6 +122,7 @@ function Shell() {
       <main className="min-h-0 flex-1">{module === "library" ? <Library /> : <Develop />}</main>
       <SettingsDialog open={settingsOpen} onClose={() => setState({ settingsOpen: false })} />
       <JobsPanel />
+      <ImportDialog />
       <Toaster />
     </div>
   );
