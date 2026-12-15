@@ -12,6 +12,25 @@ import { getConnInfo } from "@hono/node-server/conninfo";
 import { DATA_DIR } from "./config.js";
 import { currentUser, runAs, type User } from "./context.js";
 import { db } from "./db.js";
+import {
+  checkSecondFactor,
+  createLoginChallenge,
+  deletePasskey,
+  disableTotp,
+  dropLoginChallenge,
+  useLoginChallenge,
+  finishPasskeyLogin,
+  finishPasskeyRegistration,
+  hasTotp,
+  issueRecoveryCodes,
+  listPasskeys,
+  newTotpSecret,
+  passkeyLoginOptions,
+  passkeyRegistrationOptions,
+  checkTotp,
+  recoveryLeft,
+  totpSetupInfo,
+} from "./security.js";
 
 const COOKIE = "immerse_session";
 const YEAR = 365 * 24 * 3600;
@@ -28,7 +47,11 @@ export function hashPassword(pw: string) {
 function checkPassword(pw: string, stored: string) {
   const [, saltHex, keyHex] = stored.split("$");
   if (!saltHex || !keyHex) return false;
-  const key = crypto.scryptSync(pw, Buffer.from(saltHex, "hex"), 64, { N: 16384, r: 8, p: 1 });
+  const key = crypto.scryptSync(pw, Buffer.from(saltHex, "hex"), 64, {
+    N: 16384,
+    r: 8,
+    p: 1,
+  });
   return crypto.timingSafeEqual(key, Buffer.from(keyHex, "hex"));
 }
 
@@ -54,9 +77,18 @@ interface UserRow {
   created_at: number;
 }
 
-const toUser = (r: UserRow): User => ({ id: r.id, username: r.username, isAdmin: !!r.is_admin });
+const toUser = (r: UserRow): User => ({
+  id: r.id,
+  username: r.username,
+  isAdmin: !!r.is_admin,
+});
 const userCount = () => (db.prepare("SELECT COUNT(*) AS n FROM users").get() as { n: number }).n;
-const adminCount = () => (db.prepare("SELECT COUNT(*) AS n FROM users WHERE is_admin = 1").get() as { n: number }).n;
+const adminCount = () =>
+  (
+    db.prepare("SELECT COUNT(*) AS n FROM users WHERE is_admin = 1").get() as {
+      n: number;
+    }
+  ).n;
 
 function newSession(c: Context, userId: number) {
   const token = crypto.randomBytes(32).toString("base64url");
@@ -69,7 +101,13 @@ function newSession(c: Context, userId: number) {
     c.req.header("user-agent") ?? "",
   );
   const secure = c.req.header("x-forwarded-proto") === "https" || new URL(c.req.url).protocol === "https:";
-  setCookie(c, COOKIE, token, { httpOnly: true, sameSite: "Lax", secure, path: "/", maxAge: YEAR });
+  setCookie(c, COOKIE, token, {
+    httpOnly: true,
+    sameSite: "Lax",
+    secure,
+    path: "/",
+    maxAge: YEAR,
+  });
 }
 
 function sessionUser(c: Context): User | null {
@@ -77,7 +115,9 @@ function sessionUser(c: Context): User | null {
   if (!token) return null;
   const h = sha(token);
   const row = db
-    .prepare("SELECT u.id, u.username, u.password, u.is_admin, u.created_at, s.last_seen FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?")
+    .prepare(
+      "SELECT u.id, u.username, u.password, u.is_admin, u.created_at, s.last_seen FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?",
+    )
     .get(h) as (UserRow & { last_seen: number }) | undefined;
   if (!row) return null;
   if (Date.now() - row.last_seen > 3600_000) db.prepare("UPDATE sessions SET last_seen = ? WHERE token_hash = ?").run(Date.now(), h);
@@ -102,12 +142,20 @@ async function throttle(ip: string) {
   if (n) await new Promise((r) => setTimeout(r, Math.min(10_000, 500 * n)));
 }
 
+function recordFailure(key: string) {
+  const f = failures.get(key) ?? { n: 0, t: 0 };
+  failures.set(key, { n: f.n + 1, t: Date.now() });
+}
+
 function validPassword(pw: unknown): pw is string {
   return typeof pw === "string" && pw.length >= 8 && pw.length <= 256;
 }
 
 function removeUserFiles(id: number) {
-  fs.rmSync(path.join(DATA_DIR, "thumbs", String(id)), { recursive: true, force: true });
+  fs.rmSync(path.join(DATA_DIR, "thumbs", String(id)), {
+    recursive: true,
+    force: true,
+  });
 }
 
 export function authRoutes(app: Hono) {
@@ -118,9 +166,18 @@ export function authRoutes(app: Hono) {
 
   /** First start: create the admin account. Only possible while there is no user at all. */
   app.post("/api/auth/setup", async (c) => {
-    const { username, password } = (await c.req.json()) as { username?: string; password?: string };
+    const { username, password } = (await c.req.json()) as {
+      username?: string;
+      password?: string;
+    };
     const name = username?.trim() ?? "";
-    if (!USERNAME.test(name)) return c.json({ error: "Benutzername: 2–64 Zeichen, nur Buchstaben, Ziffern und . _ @ -" }, 400);
+    if (!USERNAME.test(name))
+      return c.json(
+        {
+          error: "Benutzername: 2–64 Zeichen, nur Buchstaben, Ziffern und . _ @ -",
+        },
+        400,
+      );
     if (!validPassword(password)) return c.json({ error: "Passwort: mindestens 8 Zeichen" }, 400);
     const hash = hashPassword(password);
     db.exec("BEGIN IMMEDIATE");
@@ -143,16 +200,78 @@ export function authRoutes(app: Hono) {
   app.post("/api/auth/login", async (c) => {
     const ip = clientIp(c);
     await throttle(ip);
-    const { username, password } = (await c.req.json()) as { username?: string; password?: string };
+    const { username, password } = (await c.req.json()) as {
+      username?: string;
+      password?: string;
+    };
     const row = db.prepare("SELECT * FROM users WHERE username = ?").get(username?.trim() ?? "") as UserRow | undefined;
     const ok = checkPassword(password ?? "", row?.password ?? DUMMY);
     if (!row || !ok) {
-      const f = failures.get(ip) ?? { n: 0, t: 0 };
-      failures.set(ip, { n: f.n + 1, t: Date.now() });
+      recordFailure(ip);
       return c.json({ error: "Benutzername oder Passwort falsch" }, 401);
     }
     failures.delete(ip);
+    // Password right: with a second factor the session only comes after the code.
+    if (hasTotp(row.id))
+      return c.json({
+        ok: false,
+        twoFactor: true,
+        challenge: createLoginChallenge(row.id),
+      });
     newSession(c, row.id);
+    return c.json({ ok: true });
+  });
+
+  app.post("/api/auth/login/2fa", async (c) => {
+    const ip = clientIp(c);
+    await throttle(`2fa:${ip}`);
+    const { challenge, code } = (await c.req.json()) as {
+      challenge?: string;
+      code?: string;
+    };
+    const userId = challenge ? useLoginChallenge(challenge) : null;
+    if (!userId)
+      return c.json(
+        {
+          error: "Anmeldung abgelaufen, bitte noch einmal mit Passwort anmelden",
+          expired: true,
+        },
+        401,
+      );
+    const method = checkSecondFactor(userId, String(code ?? ""));
+    if (!method) {
+      recordFailure(`2fa:${ip}`);
+      return c.json({ error: "Code falsch" }, 401);
+    }
+    failures.delete(`2fa:${ip}`);
+    dropLoginChallenge(challenge!);
+    newSession(c, userId);
+    return c.json({
+      ok: true,
+      usedRecoveryCode: method === "recovery",
+      recoveryLeft: recoveryLeft(userId),
+    });
+  });
+
+  /** Passkey sign-in, step 1: a challenge for the device. */
+  app.post("/api/auth/passkey/options", async (c) => c.json(await passkeyLoginOptions(c)));
+
+  /** Step 2: the signed answer. A passkey replaces password and code. */
+  app.post("/api/auth/passkey/verify", async (c) => {
+    const ip = clientIp(c);
+    await throttle(`pk:${ip}`);
+    const { key, response } = (await c.req.json()) as {
+      key?: string;
+      response?: never;
+    };
+    if (!key || !response) return c.json({ error: "Ungültige Anfrage" }, 400);
+    const r = await finishPasskeyLogin(c, key, response);
+    if ("error" in r) {
+      recordFailure(`pk:${ip}`);
+      return c.json({ error: r.error }, 401);
+    }
+    failures.delete(`pk:${ip}`);
+    newSession(c, r.userId);
     return c.json({ ok: true });
   });
 
@@ -166,13 +285,93 @@ export function authRoutes(app: Hono) {
   app.post("/api/auth/password", async (c) => {
     const user = sessionUser(c);
     if (!user) return c.json({ error: "Nicht angemeldet", auth: true }, 401);
-    const { current, password } = (await c.req.json()) as { current?: string; password?: string };
+    const { current, password } = (await c.req.json()) as {
+      current?: string;
+      password?: string;
+    };
     const row = db.prepare("SELECT password FROM users WHERE id = ?").get(user.id) as { password: string };
     if (!current || !checkPassword(current, row.password)) return c.json({ error: "Aktuelles Passwort falsch" }, 401);
     if (!validPassword(password)) return c.json({ error: "Mindestens 8 Zeichen" }, 400);
     db.prepare("UPDATE users SET password = ? WHERE id = ?").run(hashPassword(password), user.id);
     // Sign out on every other device.
     db.prepare("DELETE FROM sessions WHERE user_id = ? AND token_hash != ?").run(user.id, sha(getCookie(c, COOKIE) ?? ""));
+    return c.json({ ok: true });
+  });
+
+  // ---- Own security: authenticator app, recovery codes, passkeys (signed-in user) -------------
+
+  const confirmPassword = (userId: number, pw: unknown) => {
+    const row = db.prepare("SELECT password FROM users WHERE id = ?").get(userId) as { password: string };
+    return typeof pw === "string" && checkPassword(pw, row.password);
+  };
+
+  app.get("/api/me/security", (c) => {
+    const me = currentUser();
+    return c.json({
+      totp: hasTotp(me.id),
+      recoveryLeft: recoveryLeft(me.id),
+      passkeys: listPasskeys(me.id),
+    });
+  });
+
+  /** Step 1: a new secret (kept as pending until a code from the app confirms it). */
+  app.post("/api/me/totp/setup", async (c) => {
+    const me = currentUser();
+    if (hasTotp(me.id)) return c.json({ error: "Zwei-Faktor ist schon eingerichtet" }, 409);
+    const secret = newTotpSecret();
+    db.prepare("UPDATE users SET totp_pending = ? WHERE id = ?").run(secret, me.id);
+    return c.json(await totpSetupInfo(secret, me.username));
+  });
+
+  /** Step 2: the first code from the app switches it on and returns the recovery codes (shown once). */
+  app.post("/api/me/totp/enable", async (c) => {
+    const me = currentUser();
+    const { code } = (await c.req.json()) as { code?: string };
+    const row = db.prepare("SELECT totp_pending FROM users WHERE id = ?").get(me.id) as { totp_pending: string | null };
+    if (!row.totp_pending) return c.json({ error: "Bitte die Einrichtung neu starten" }, 400);
+    const step = checkTotp(row.totp_pending, String(code ?? ""));
+    if (step === null)
+      return c.json(
+        {
+          error: "Code falsch – Uhrzeit am Handy prüfen und den aktuellen Code eingeben",
+        },
+        400,
+      );
+    db.prepare("UPDATE users SET totp_secret = totp_pending, totp_pending = NULL, totp_last_step = ? WHERE id = ?").run(step, me.id);
+    return c.json({ ok: true, recoveryCodes: issueRecoveryCodes(me.id) });
+  });
+
+  app.post("/api/me/totp/disable", async (c) => {
+    const me = currentUser();
+    const { password } = (await c.req.json()) as { password?: string };
+    if (!confirmPassword(me.id, password)) return c.json({ error: "Passwort falsch" }, 401);
+    disableTotp(me.id);
+    return c.json({ ok: true });
+  });
+
+  app.post("/api/me/recovery-codes", async (c) => {
+    const me = currentUser();
+    const { password } = (await c.req.json()) as { password?: string };
+    if (!confirmPassword(me.id, password)) return c.json({ error: "Passwort falsch" }, 401);
+    if (!hasTotp(me.id)) return c.json({ error: "Zwei-Faktor ist nicht eingerichtet" }, 400);
+    return c.json({ recoveryCodes: issueRecoveryCodes(me.id) });
+  });
+
+  app.post("/api/me/passkeys/options", async (c) => c.json(await passkeyRegistrationOptions(c, currentUser())));
+
+  app.post("/api/me/passkeys", async (c) => {
+    const { name, response } = (await c.req.json()) as {
+      name?: string;
+      response?: never;
+    };
+    if (!response) return c.json({ error: "Ungültige Anfrage" }, 400);
+    const err = await finishPasskeyRegistration(c, currentUser().id, response, name ?? "");
+    if (err) return c.json({ error: err }, 400);
+    return c.json({ ok: true });
+  });
+
+  app.delete("/api/me/passkeys/:id", (c) => {
+    if (!deletePasskey(currentUser().id, c.req.param("id"))) return c.json({ error: "Passkey nicht gefunden" }, 404);
     return c.json({ ok: true });
   });
 
@@ -183,16 +382,36 @@ export function authRoutes(app: Hono) {
     const connected = new Set(
       (db.prepare("SELECT user_id FROM user_settings WHERE key = 'apiKey' AND value != '\"\"'").all() as { user_id: number }[]).map((r) => r.user_id),
     );
-    return c.json(rows.map((r) => ({ ...toUser(r), createdAt: r.created_at, immich: connected.has(r.id) })));
+    return c.json(
+      rows.map((r) => ({
+        ...toUser(r),
+        createdAt: r.created_at,
+        immich: connected.has(r.id),
+        twoFactor: hasTotp(r.id),
+        passkeys: listPasskeys(r.id).length,
+      })),
+    );
   });
 
   app.post("/api/users", async (c) => {
-    const { username, password, isAdmin } = (await c.req.json()) as { username?: string; password?: string; isAdmin?: boolean };
+    const { username, password, isAdmin } = (await c.req.json()) as {
+      username?: string;
+      password?: string;
+      isAdmin?: boolean;
+    };
     const name = username?.trim() ?? "";
-    if (!USERNAME.test(name)) return c.json({ error: "Benutzername: 2–64 Zeichen, nur Buchstaben, Ziffern und . _ @ -" }, 400);
+    if (!USERNAME.test(name))
+      return c.json(
+        {
+          error: "Benutzername: 2–64 Zeichen, nur Buchstaben, Ziffern und . _ @ -",
+        },
+        400,
+      );
     if (!validPassword(password)) return c.json({ error: "Passwort: mindestens 8 Zeichen" }, 400);
     if (db.prepare("SELECT 1 FROM users WHERE username = ?").get(name)) return c.json({ error: "Diesen Benutzernamen gibt es schon" }, 409);
-    const r = db.prepare("INSERT INTO users (username, password, is_admin, created_at) VALUES (?, ?, ?, ?)").run(name, hashPassword(password), isAdmin ? 1 : 0, Date.now());
+    const r = db
+      .prepare("INSERT INTO users (username, password, is_admin, created_at) VALUES (?, ?, ?, ?)")
+      .run(name, hashPassword(password), isAdmin ? 1 : 0, Date.now());
     return c.json({ id: Number(r.lastInsertRowid) });
   });
 
@@ -200,7 +419,16 @@ export function authRoutes(app: Hono) {
     const id = Number(c.req.param("id"));
     const target = db.prepare("SELECT * FROM users WHERE id = ?").get(id) as UserRow | undefined;
     if (!target) return c.json({ error: "Benutzer nicht gefunden" }, 404);
-    const { password, isAdmin } = (await c.req.json()) as { password?: string; isAdmin?: boolean };
+    const { password, isAdmin, resetSecurity } = (await c.req.json()) as {
+      password?: string;
+      isAdmin?: boolean;
+      resetSecurity?: boolean;
+    };
+    // Lost phone: the admin switches off the second factor and removes all passkeys of the user.
+    if (resetSecurity) {
+      disableTotp(id);
+      db.prepare("DELETE FROM passkeys WHERE user_id = ?").run(id);
+    }
     if (password !== undefined) {
       if (!validPassword(password)) return c.json({ error: "Passwort: mindestens 8 Zeichen" }, 400);
       db.prepare("UPDATE users SET password = ? WHERE id = ?").run(hashPassword(password), id);

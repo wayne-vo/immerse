@@ -5,6 +5,7 @@ import { api, type AuthState, type Job, type LibAsset, type Settings, type Statu
 import { clearFinished, finalize, useFinalQueue } from "../lib/actions";
 import { GROUPS, GROUP_LABEL, LOCAL_GROUPS, type Group } from "../lib/engine/recipe";
 import { Button, Checkbox, cn, Field, Input, Modal, Toggle, toast } from "./ui";
+import { SecuritySettings } from "./Security";
 
 /** Lightroom's "Einstellungen kopieren/synchronisieren" dialog: pick the groups. */
 export function GroupDialog({
@@ -62,7 +63,11 @@ export function GroupDialog({
 }
 
 export function FinalizeDialog({ open, assets, onClose }: { open: boolean; assets: LibAsset[]; onClose: () => void }) {
-  const { data: settings } = useQuery({ queryKey: ["settings"], queryFn: () => api<Settings>("/api/settings"), enabled: open });
+  const { data: settings } = useQuery({
+    queryKey: ["settings"],
+    queryFn: () => api<Settings>("/api/settings"),
+    enabled: open,
+  });
   const raws = assets.filter((a) => a.raw).length;
   return (
     <Modal
@@ -92,8 +97,8 @@ export function FinalizeDialog({ open, assets, onClose }: { open: boolean; asset
         <li>• Lädt das JPEG als neues Foto in Immich hoch.</li>
         {settings?.trashOriginal ? (
           <li className="text-warning">
-            • Verschiebt {raws ? `${raws === assets.length ? "die" : `${raws}`} RAW-Datei${raws === 1 ? "" : "en"}` : "das Original"} danach in den Immich-Papierkorb.
-            Erst wenn der Papierkorb geleert wird, ist es endgültig weg.
+            • Verschiebt {raws ? `${raws === assets.length ? "die" : `${raws}`} RAW-Datei${raws === 1 ? "" : "en"}` : "das Original"} danach in den
+            Immich-Papierkorb. Erst wenn der Papierkorb geleert wird, ist es endgültig weg.
           </li>
         ) : (
           <li>• Das Original bleibt in Immich (Einstellung „Original in den Papierkorb“ ist aus).</li>
@@ -175,15 +180,20 @@ export function JobsPanel() {
   );
 }
 
-type Tab = "immich" | "account" | "users";
+type Tab = "immich" | "account" | "security" | "users";
 
 export function SettingsDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const { data: auth } = useQuery({ queryKey: ["auth"], queryFn: () => api<AuthState>("/api/auth/state"), staleTime: Infinity });
+  const { data: auth } = useQuery({
+    queryKey: ["auth"],
+    queryFn: () => api<AuthState>("/api/auth/state"),
+    staleTime: Infinity,
+  });
   const [tab, setTab] = useState<Tab>("immich");
   const isAdmin = !!auth?.user?.isAdmin;
   const tabs: [Tab, string][] = [
     ["immich", "Immich"],
     ["account", "Konto"],
+    ["security", "Sicherheit"],
     ...(isAdmin ? ([["users", "Benutzer"]] as [Tab, string][]) : []),
   ];
   return (
@@ -204,6 +214,7 @@ export function SettingsDialog({ open, onClose }: { open: boolean; onClose: () =
       </div>
       {tab === "immich" && <ImmichSettings open={open} />}
       {tab === "account" && <AccountSettings user={auth?.user ?? null} />}
+      {tab === "security" && <SecuritySettings />}
       {tab === "users" && isAdmin && <UserAdmin me={auth?.user?.id ?? 0} />}
     </Modal>
   );
@@ -215,9 +226,27 @@ const H3 = ({ children, first }: { children: React.ReactNode; first?: boolean })
 
 function ImmichSettings({ open }: { open: boolean }) {
   const qc = useQueryClient();
-  const { data: settings } = useQuery({ queryKey: ["settings"], queryFn: () => api<Settings>("/api/settings"), enabled: open });
-  const { data: status, refetch, isFetching } = useQuery({ queryKey: ["status"], queryFn: () => api<Status>("/api/status"), enabled: open });
-  const [form, setForm] = useState({ immichUrl: "", immichLocalUrl: "", apiKey: "", jpegQuality: 92, trashOriginal: true });
+  const { data: settings } = useQuery({
+    queryKey: ["settings"],
+    queryFn: () => api<Settings>("/api/settings"),
+    enabled: open,
+  });
+  const {
+    data: status,
+    refetch,
+    isFetching,
+  } = useQuery({
+    queryKey: ["status"],
+    queryFn: () => api<Status>("/api/status"),
+    enabled: open,
+  });
+  const [form, setForm] = useState({
+    immichUrl: "",
+    immichLocalUrl: "",
+    apiKey: "",
+    jpegQuality: 92,
+    trashOriginal: true,
+  });
   const [saving, setSaving] = useState(false);
   useEffect(() => {
     if (settings)
@@ -232,7 +261,10 @@ function ImmichSettings({ open }: { open: boolean }) {
   const save = async (extra: Record<string, unknown> = {}) => {
     setSaving(true);
     try {
-      await api("/api/settings", { method: "PUT", json: { ...form, ...extra } });
+      await api("/api/settings", {
+        method: "PUT",
+        json: { ...form, ...extra },
+      });
       await qc.invalidateQueries();
       await refetch();
       setForm((f) => ({ ...f, apiKey: "" }));
@@ -299,7 +331,11 @@ function ImmichSettings({ open }: { open: boolean }) {
 
       <div className="flex justify-between gap-2 border-t border-line pt-3">
         {settings?.hasApiKey ? (
-          <Button variant="ghost" size="sm" onClick={() => confirm("Verbindung zu Immich trennen? Der API-Schlüssel wird gelöscht.") && void save({ disconnect: true })}>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => confirm("Verbindung zu Immich trennen? Der API-Schlüssel wird gelöscht.") && void save({ disconnect: true })}
+          >
             Verbindung trennen
           </Button>
         ) : (
@@ -318,7 +354,10 @@ function AccountSettings({ user }: { user: User | null }) {
   const changePw = async () => {
     if (pw.next !== pw.next2) return toast("Die neuen Passwörter stimmen nicht überein", "error");
     try {
-      await api("/api/auth/password", { method: "POST", json: { current: pw.current, password: pw.next } });
+      await api("/api/auth/password", {
+        method: "POST",
+        json: { current: pw.current, password: pw.next },
+      });
       setPw({ current: "", next: "", next2: "" });
       toast("Passwort geändert, andere Geräte sind abgemeldet", "success");
     } catch (e) {
@@ -346,10 +385,28 @@ function AccountSettings({ user }: { user: User | null }) {
       </div>
 
       <H3>Passwort ändern</H3>
-      <Input type="password" autoComplete="current-password" placeholder="Aktuelles Passwort" value={pw.current} onChange={(e) => setPw({ ...pw, current: e.target.value })} />
+      <Input
+        type="password"
+        autoComplete="current-password"
+        placeholder="Aktuelles Passwort"
+        value={pw.current}
+        onChange={(e) => setPw({ ...pw, current: e.target.value })}
+      />
       <div className="grid grid-cols-2 gap-2">
-        <Input type="password" autoComplete="new-password" placeholder="Neues Passwort" value={pw.next} onChange={(e) => setPw({ ...pw, next: e.target.value })} />
-        <Input type="password" autoComplete="new-password" placeholder="Wiederholen" value={pw.next2} onChange={(e) => setPw({ ...pw, next2: e.target.value })} />
+        <Input
+          type="password"
+          autoComplete="new-password"
+          placeholder="Neues Passwort"
+          value={pw.next}
+          onChange={(e) => setPw({ ...pw, next: e.target.value })}
+        />
+        <Input
+          type="password"
+          autoComplete="new-password"
+          placeholder="Wiederholen"
+          value={pw.next2}
+          onChange={(e) => setPw({ ...pw, next2: e.target.value })}
+        />
       </div>
       <Button size="sm" disabled={!pw.current || pw.next.length < 8 || !pw.next2} onClick={changePw}>
         Passwort ändern
@@ -360,8 +417,15 @@ function AccountSettings({ user }: { user: User | null }) {
 
 function UserAdmin({ me }: { me: number }) {
   const qc = useQueryClient();
-  const { data: users } = useQuery({ queryKey: ["users"], queryFn: () => api<UserListItem[]>("/api/users") });
-  const [form, setForm] = useState({ username: "", password: "", isAdmin: false });
+  const { data: users } = useQuery({
+    queryKey: ["users"],
+    queryFn: () => api<UserListItem[]>("/api/users"),
+  });
+  const [form, setForm] = useState({
+    username: "",
+    password: "",
+    isAdmin: false,
+  });
   const [busy, setBusy] = useState(false);
   const reload = () => qc.invalidateQueries({ queryKey: ["users"] });
   const run = async (fn: () => Promise<unknown>, ok: string) => {
@@ -388,14 +452,46 @@ function UserAdmin({ me }: { me: number }) {
           <div key={u.id} className="flex items-center gap-2 px-3 py-2 text-[13px]">
             <span className="font-semibold">{u.username}</span>
             {u.isAdmin && <span className="rounded-full bg-accent-soft px-2 py-0.5 text-[11px] text-accent">Admin</span>}
-            <span className="text-[11px] text-subtle">{u.immich ? "Immich verbunden" : "Immich nicht verbunden"}</span>
+            <span className="text-[11px] text-subtle">
+              {u.immich ? "Immich verbunden" : "Immich nicht verbunden"}
+              {u.twoFactor ? " · 2FA" : ""}
+              {u.passkeys ? ` · ${u.passkeys} Passkey${u.passkeys > 1 ? "s" : ""}` : ""}
+            </span>
             <div className="flex-1" />
+            {(u.twoFactor || u.passkeys > 0) && (
+              <Button
+                size="xs"
+                variant="ghost"
+                title="Wenn das Handy verloren ist: Zwei-Faktor ausschalten und alle Passkeys entfernen"
+                onClick={() =>
+                  confirm(`Zwei-Faktor und Passkeys von ${u.username} zurücksetzen? Danach reicht das Passwort zum Anmelden.`) &&
+                  void run(
+                    () =>
+                      api(`/api/users/${u.id}`, {
+                        method: "PUT",
+                        json: { resetSecurity: true },
+                      }),
+                    "Zwei-Faktor und Passkeys zurückgesetzt",
+                  )
+                }
+              >
+                2FA zurücksetzen
+              </Button>
+            )}
             <Button
               size="xs"
               variant="ghost"
               onClick={() => {
                 const pw = prompt(`Neues Passwort für ${u.username} (mindestens 8 Zeichen):`);
-                if (pw) void run(() => api(`/api/users/${u.id}`, { method: "PUT", json: { password: pw } }), "Passwort gesetzt");
+                if (pw)
+                  void run(
+                    () =>
+                      api(`/api/users/${u.id}`, {
+                        method: "PUT",
+                        json: { password: pw },
+                      }),
+                    "Passwort gesetzt",
+                  );
               }}
             >
               Passwort
@@ -405,7 +501,16 @@ function UserAdmin({ me }: { me: number }) {
                 <Button
                   size="xs"
                   variant="ghost"
-                  onClick={() => void run(() => api(`/api/users/${u.id}`, { method: "PUT", json: { isAdmin: !u.isAdmin } }), "Gespeichert")}
+                  onClick={() =>
+                    void run(
+                      () =>
+                        api(`/api/users/${u.id}`, {
+                          method: "PUT",
+                          json: { isAdmin: !u.isAdmin },
+                        }),
+                      "Gespeichert",
+                    )
+                  }
                 >
                   {u.isAdmin ? "Admin entziehen" : "Zum Admin machen"}
                 </Button>
@@ -428,7 +533,13 @@ function UserAdmin({ me }: { me: number }) {
       <H3>Benutzer anlegen</H3>
       <div className="grid grid-cols-2 gap-2">
         <Input autoComplete="off" placeholder="Benutzername" value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} />
-        <Input type="password" autoComplete="new-password" placeholder="Passwort (min. 8 Zeichen)" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} />
+        <Input
+          type="password"
+          autoComplete="new-password"
+          placeholder="Passwort (min. 8 Zeichen)"
+          value={form.password}
+          onChange={(e) => setForm({ ...form, password: e.target.value })}
+        />
       </div>
       <div className="flex items-center justify-between">
         <Toggle checked={form.isAdmin} onChange={(v) => setForm({ ...form, isAdmin: v })} label="Administrator" />

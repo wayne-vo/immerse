@@ -13,6 +13,10 @@ zurück nach Immich gelegt. Das RAW wandert danach in den Immich-Papierkorb.
 - **Import**: Fotos von Kamera, Speicherkarte oder Festplatte (Dateien, ganzer Ordner oder Ziehen ins
   Fenster) nach Immich hochladen – wahlweise nur in „Alle Fotos“, in ein vorhandenes oder ein neues Album
   (auch direkt in einen Ordner). RAW+JPEG-Paare: das JPEG kann weggelassen werden. Duplikate erkennt Immich.
+- **Anmeldung**: Benutzerkonten, Zwei-Faktor per Authenticator-App (mit Wiederherstellungscodes) und Passkeys
+  (Face ID, Touch ID, Windows Hello, Sicherheitsschlüssel) unter Einstellungen → Sicherheit. Passkeys brauchen
+  HTTPS; hinter einem Reverse-Proxy werden Host und Schema aus `X-Forwarded-Host`/`X-Forwarded-Proto` bzw.
+  `Host` genommen, optional fest per Umgebungsvariable `PUBLIC_URL`.
 - **Web-App**: lässt sich auf iPad/iPhone zum Home-Bildschirm hinzufügen (Statusleisten-Fix wie Intersphere)
 - **Entwickeln** (Lightroom-Layout): Weißabgleich, Belichtung, Kontrast, Lichter, Tiefen, Weiß, Schwarz,
   Struktur, Klarheit, Dunst entfernen, Dynamik, Sättigung, Gradationskurve (RGB + Kanäle), HSL für 8
