@@ -30,7 +30,7 @@ import {
   Brush,
   Pointer,
 } from "lucide-react";
-import { aiStatus, loadPatch, loadPatches, maskUrl, removeArea, segment, strokeMask, type Patch } from "../lib/ai";
+import { aiStatus, extStatus, lastExternal, loadPatch, loadPatches, maskUrl, removeArea, segment, strokeMask, type Patch } from "../lib/ai";
 import { AiOverlay, type AiStroke } from "../components/develop/AiOverlay";
 import { api, saveRecipe, thumbUploaded, thumbUrl, type AssetInfo } from "../lib/api";
 import { applyToMany, copySettings, DEFAULT_COPY_GROUPS, fetchRecipes, pasteSettings } from "../lib/actions";
@@ -111,6 +111,10 @@ export function Develop() {
   const [peek, setPeek] = useState(false);
   // AI retouching: current selection (taps for SAM and/or painted strokes) before it is removed
   const { data: ai } = useQuery({ queryKey: ["ai-status"], queryFn: aiStatus, staleTime: 60_000 });
+  const { data: ext, refetch: refetchExt } = useQuery({ queryKey: ["ext-status"], queryFn: extStatus, staleTime: 60_000 });
+  /** big KI tool: local IOPaint or the user's external provider */
+  const [aiWhere, setAiWhere] = useState<"local" | "ext">("local");
+  const [extPrompt, setExtPrompt] = useState("");
   const [patches, setPatches] = useState<Map<string, Patch>>(new Map());
   const [aiToolPick, setAiTool] = useState<"tap" | "brush">("tap");
   const [aiSel, setAiSel] = useState<{ strokes: AiStroke[]; clicks: [number, number, number][]; sam: Uint8Array | null; url: string | null }>({
@@ -628,12 +632,17 @@ export function Develop() {
       setAiBusy(null);
     }
   };
+  const useExt = !!ext?.configured && (aiWhere === "ext" || !ai?.available);
   const aiRemove = async () => {
     if (!src || aiBusy) return;
     const mask = strokeMask(aiSel.strokes, aiSel.sam, W, H);
-    setAiBusy("KI entfernt …");
+    setAiBusy(useExt ? `${ext?.provider ?? "Externe KI"} arbeitet …` : "KI entfernt …");
     try {
-      const spot = await removeArea(spotData(), W, H, mask, { mat: !!ai?.models?.includes("mat") });
+      const spot = await removeArea(spotData(), W, H, mask, useExt ? { external: { prompt: extPrompt } } : { mat: !!ai?.models?.includes("mat") });
+      if (useExt) {
+        void refetchExt();
+        if (lastExternal?.used != null) toast(`Edit hat ${lastExternal.used.toLocaleString("de-DE")} Credits gekostet`, "success");
+      }
       if (!spot) return;
       const p = await loadPatch(spot.patch!);
       setPatches((old) => new Map(old).set(spot.patch!, p));
@@ -670,8 +679,22 @@ export function Develop() {
     }
   };
   const aiHas = aiSel.strokes.length > 0 || !!aiSel.sam;
+  const credits = ext?.credits ? ext.credits.limit - ext.credits.used : null;
   const aiBar = (
     <>
+      {ext?.configured && ai?.available && (
+        <div className="flex gap-1 rounded-lg bg-surface-2 p-0.5">
+          {(["local", "ext"] as const).map((v) => (
+            <button
+              key={v}
+              onClick={() => setAiWhere(v)}
+              className={cn("rounded-md px-2.5 py-1 font-semibold", aiWhere === v ? "bg-surface-3 text-fg" : "text-subtle")}
+            >
+              {v === "local" ? "Lokal" : (ext.provider ?? "Extern")}
+            </button>
+          ))}
+        </div>
+      )}
       <div className="flex gap-1 rounded-lg bg-surface-2 p-0.5">
         {ai?.segment && (
           <button
@@ -696,13 +719,30 @@ export function Develop() {
           Auswahl verwerfen
         </Button>
       )}
+      {useExt && (
+        <>
+          <input
+            value={extPrompt}
+            onChange={(e) => setExtPrompt(e.target.value)}
+            placeholder="Was soll hin? (leer = Hintergrund)"
+            className="h-7 w-56 rounded-md border border-line bg-surface-2 px-2 text-[12px] text-fg placeholder:text-subtle touch:h-9"
+          />
+          <span className="text-subtle">
+            {ext?.error
+              ? ext.error
+              : credits != null
+                ? `Guthaben ${credits.toLocaleString("de-DE")} Credits${ext?.lastCost ? ` · letzter Edit ${ext.lastCost.toLocaleString("de-DE")}` : ""}`
+                : ""}
+          </span>
+        </>
+      )}
     </>
   );
 
   const healBar = (
     <div className="flex flex-wrap items-center gap-3 border-b border-line bg-surface/50 px-3 py-2 text-[12px]">
       <div className="flex gap-1 rounded-lg bg-surface-2 p-0.5">
-        {(ai?.available ? (["remove", "heal", "clone", "ai"] as const) : (["remove", "heal", "clone"] as const)).map((m) => (
+        {(ai?.available || ext?.configured ? (["remove", "heal", "clone", "ai"] as const) : (["remove", "heal", "clone"] as const)).map((m) => (
           <button
             key={m}
             onClick={() => setBrush({ ...brush, mode: m })}

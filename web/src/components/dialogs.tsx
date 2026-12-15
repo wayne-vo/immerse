@@ -6,6 +6,7 @@ import { clearFinished, finalize, useFinalQueue } from "../lib/actions";
 import { GROUPS, GROUP_LABEL, LOCAL_GROUPS, type Group } from "../lib/engine/recipe";
 import { Button, Checkbox, cn, Field, Input, Modal, Toggle, toast } from "./ui";
 import { SecuritySettings } from "./Security";
+import { extStatus } from "../lib/ai";
 
 /** Lightroom's "Einstellungen kopieren/synchronisieren" dialog: pick the groups. */
 export function GroupDialog({
@@ -180,7 +181,7 @@ export function JobsPanel() {
   );
 }
 
-type Tab = "immich" | "account" | "security" | "users";
+type Tab = "immich" | "ai" | "account" | "security" | "users";
 
 export function SettingsDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { data: auth } = useQuery({
@@ -192,6 +193,7 @@ export function SettingsDialog({ open, onClose }: { open: boolean; onClose: () =
   const isAdmin = !!auth?.user?.isAdmin;
   const tabs: [Tab, string][] = [
     ["immich", "Immich"],
+    ["ai", "KI"],
     ["account", "Konto"],
     ["security", "Sicherheit"],
     ...(isAdmin ? ([["users", "Benutzer"]] as [Tab, string][]) : []),
@@ -213,6 +215,7 @@ export function SettingsDialog({ open, onClose }: { open: boolean; onClose: () =
         ))}
       </div>
       {tab === "immich" && <ImmichSettings open={open} />}
+      {tab === "ai" && <ExternalAiSettings />}
       {tab === "account" && <AccountSettings user={auth?.user ?? null} />}
       {tab === "security" && <SecuritySettings />}
       {tab === "users" && isAdmin && <UserAdmin me={auth?.user?.id ?? 0} />}
@@ -342,6 +345,84 @@ function ImmichSettings({ open }: { open: boolean }) {
           <span />
         )}
         <Button variant="primary" loading={saving} disabled={!canSave} onClick={() => void save()}>
+          Speichern
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function ExternalAiSettings() {
+  const qc = useQueryClient();
+  const { data: ext, isFetching } = useQuery({ queryKey: ["ext-status"], queryFn: extStatus });
+  const [key, setKey] = useState("");
+  const [saving, setSaving] = useState(false);
+  const run = async (fn: () => Promise<unknown>, done: string) => {
+    setSaving(true);
+    try {
+      await fn();
+      setKey("");
+      await qc.invalidateQueries({ queryKey: ["ext-status"] });
+      toast(done, "success");
+    } catch (e) {
+      toast((e as Error).message, "error");
+    } finally {
+      setSaving(false);
+    }
+  };
+  const c = ext?.credits;
+  return (
+    <div className="space-y-4">
+      <H3 first>Externe KI (ElevenLabs)</H3>
+      <p className="text-[12px] text-muted">
+        Zusätzlich zur lokalen KI kann das Werkzeug „KI“ Flächen über dein eigenes ElevenLabs-Konto füllen (Bild-API, ab Pro-Abo). Jeder Edit kostet Credits
+        deines Kontos.
+      </p>
+      <Field
+        label="API-Schlüssel"
+        hint="In ElevenLabs: Entwickler → API-Schlüssel. Der Schlüssel bleibt auf deinem Server und wird nie an den Browser geschickt."
+      >
+        <Input
+          type="password"
+          autoComplete="off"
+          value={key}
+          onChange={(e) => setKey(e.target.value)}
+          placeholder={ext?.configured ? "•••••••• (gespeichert, leer lassen zum Behalten)" : "Schlüssel einfügen"}
+        />
+      </Field>
+      {ext?.configured && (
+        <div className={cn("flex items-center gap-2 rounded-xl px-3 py-2 text-[12px]", c ? "bg-success-soft text-success" : "bg-surface-2 text-muted")}>
+          {isFetching ? <Loader2 className="size-4 animate-spin" /> : c ? <CheckCircle2 className="size-4" /> : <CircleAlert className="size-4" />}
+          {c
+            ? `Verbunden${c.tier ? ` (${c.tier})` : ""} · Guthaben ${(c.limit - c.used).toLocaleString("de-DE")} von ${c.limit.toLocaleString("de-DE")} Credits` +
+              (c.reset ? ` · neu ab ${new Date(c.reset * 1000).toLocaleDateString("de-DE")}` : "") +
+              (ext.lastCost ? ` · letzter Edit ${ext.lastCost.toLocaleString("de-DE")} Credits` : "")
+            : (ext.error ?? "Keine Verbindung")}
+        </div>
+      )}
+      <p className="text-[12px] text-subtle">
+        Datenschutz: Gesendet wird nur ein Ausschnitt um die markierte Stelle samt Maske, ohne EXIF- und GPS-Daten. ElevenLabs verarbeitet ihn mit einem
+        OpenAI-Bildmodell und löscht direkt mitgeschickte Bilder laut Dokumentation nach der Bearbeitung.
+      </p>
+      <div className="flex justify-between gap-2 border-t border-line pt-3">
+        {ext?.configured ? (
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={saving}
+            onClick={() => confirm("Externe KI trennen? Der Schlüssel wird gelöscht.") && void run(() => api("/api/ext/key", { method: "DELETE" }), "Getrennt")}
+          >
+            Trennen
+          </Button>
+        ) : (
+          <span />
+        )}
+        <Button
+          variant="primary"
+          loading={saving}
+          disabled={!key.trim()}
+          onClick={() => void run(() => api("/api/ext/key", { method: "PUT", json: { key } }), "Verbunden")}
+        >
           Speichern
         </Button>
       </div>

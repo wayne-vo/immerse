@@ -208,6 +208,8 @@ export interface Settings {
   apiKey: string;
   jpegQuality: number;
   trashOriginal: boolean;
+  /** API key of the user's own ElevenLabs account for external AI retouching (never sent to the browser). */
+  elevenlabsKey: string;
 }
 
 const DEFAULTS: Settings = {
@@ -216,6 +218,7 @@ const DEFAULTS: Settings = {
   apiKey: "",
   jpegQuality: 92,
   trashOriginal: true,
+  elevenlabsKey: "",
 };
 
 export function getSettings(userId: number): Settings {
