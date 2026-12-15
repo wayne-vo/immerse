@@ -115,75 +115,135 @@ export async function segment(getData: () => Float32Array, w: number, h: number,
 /**
  * Fills the masked area (mask at source size, 1 = remove) and stores the result as a patch.
  * Returns the spot that references it.
+ *
+ * LaMa was trained on ~512 px images: a hole that is much thicker than ~100 px comes out smeared and streaky.
+ * What matters is the thickness of the hole, not its length. So the scale for the model comes from the
+ * thickness (twice the largest distance to the mask edge): thin objects such as poles or wires are filled at
+ * full resolution, only thick parts are scaled down. Long objects are filled cell by cell, each cell with its
+ * own scale and with the already filled cells as context, so no model input gets larger than TILE_MAX.
  */
 export async function removeArea(data: Float32Array, w: number, h: number, mask: Uint8Array): Promise<Spot | null> {
-  let x0 = w;
-  let y0 = h;
-  let x1 = -1;
-  let y1 = -1;
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      if (!mask[y * w + x]) continue;
-      if (x < x0) x0 = x;
-      if (x > x1) x1 = x;
-      if (y < y0) y0 = y;
-      if (y > y1) y1 = y;
+  const bb = bounds(mask, w, 0, 0, w, h);
+  if (!bb) return null;
+  // thickness of the raw selection (distance transform over its bounding box)
+  let thick: number;
+  {
+    const [x0, y0, x1, y1] = bb;
+    const bw = x1 - x0 + 3;
+    const bh = y1 - y0 + 3;
+    const m = new Uint8Array(bw * bh);
+    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) m[(y - y0 + 1) * bw + x - x0 + 1] = mask[y * w + x];
+    thick = Math.max(2, 2 * maxOf(distance(m, bw, bh)));
+  }
+  // SAM masks come from a 1024 px image: their edge is a couple of those pixels off, so grow at least that much
+  const grow = Math.max(3, Math.round(thick * 0.08)) + Math.round((Math.max(w, h) / SEG_EDGE) * 2);
+  const margin = (t: number) => Math.round(Math.max(96, t * 2));
+  // working region: object + grown fringe + the widest context any cell can ask for
+  const pad = grow + margin(thick + 2 * grow);
+  const rx0 = Math.max(0, bb[0] - pad);
+  const ry0 = Math.max(0, bb[1] - pad);
+  const rw = Math.min(w, bb[2] + pad + 1) - rx0;
+  const rh = Math.min(h, bb[3] + pad + 1) - ry0;
+
+  const hard = new Uint8Array(rw * rh);
+  for (let y = 0; y < rh; y++) for (let x = 0; x < rw; x++) hard[y * rw + x] = mask[(ry0 + y) * w + rx0 + x];
+  const grown = dilate(hard, rw, rh, grow);
+  const dist = distance(grown, rw, rh);
+  const orig = cropImage(data, w, rx0, ry0, rw, rh);
+  const work = new ImageData(new Uint8ClampedArray(orig.data), rw, rh);
+  const todo = new Uint8Array(grown);
+
+  /** Fills `todo` inside crop c (region coordinates) at scale s and keeps the result inside `keep`. */
+  const fill = async (c: number[], keep: number[], s: number) => {
+    const [cx0, cy0, cx1, cy1] = c;
+    const cw = cx1 - cx0;
+    const ch = cy1 - cy0;
+    const img = new ImageData(cw, ch);
+    const hole = new Uint8Array(cw * ch);
+    const maskImg = new ImageData(cw, ch);
+    for (let y = 0; y < ch; y++) {
+      for (let x = 0; x < cw; x++) {
+        const i = (cy0 + y) * rw + cx0 + x;
+        const o = y * cw + x;
+        img.data.set(work.data.subarray(i * 4, i * 4 + 4), o * 4);
+        hole[o] = todo[i];
+        const v = todo[i] ? 255 : 0;
+        maskImg.data[o * 4] = maskImg.data[o * 4 + 1] = maskImg.data[o * 4 + 2] = v;
+        maskImg.data[o * 4 + 3] = 255;
+      }
+    }
+    const sw = Math.max(8, Math.round(cw * s));
+    const sh = Math.max(8, Math.round(ch * s));
+    const smallImg = scaled(canvasOf(img), sw, sh);
+    const smallMask = scaled(canvasOf(maskImg), sw, sh);
+    if (s < 1) {
+      // keep the scaled mask binary and rather a bit larger
+      const g = smallMask.getContext("2d", { willReadFrequently: true })!;
+      const d = g.getImageData(0, 0, sw, sh);
+      for (let i = 0; i < d.data.length; i += 4) d.data[i] = d.data[i + 1] = d.data[i + 2] = d.data[i] > 20 ? 255 : 0;
+      g.putImageData(d, 0, 0);
+    }
+    const res = await fetch("/api/ai/inpaint", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ image: toB64(smallImg), mask: toB64(smallMask) }),
+    });
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? `Entfernen fehlgeschlagen (${res.status})`);
+    const out = await pixelsOf(await res.blob(), cw, ch);
+    if (s < 0.9) {
+      // scaled up, LaMa's own blocky texture would show as large "pixels": soften it, then add grain
+      if (s < 0.6) soften(out, hole, cw, ch, Math.round(0.6 / s));
+      addGrain(img, out, hole, cw, ch, Math.max(4, grow * 3));
+    }
+    for (let y = Math.max(keep[1], cy0); y < Math.min(keep[3], cy1); y++) {
+      for (let x = Math.max(keep[0], cx0); x < Math.min(keep[2], cx1); x++) {
+        const i = y * rw + x;
+        if (!todo[i]) continue;
+        const o = (y - cy0) * cw + x - cx0;
+        work.data.set(out.data.subarray(o * 4, o * 4 + 3), i * 4);
+        todo[i] = 0;
+      }
+    }
+  };
+  const scaleFor = (t: number) => Math.min(1, HOLE_EDGE / t);
+  const cropAround = (b: number[], t: number) => {
+    const s = scaleFor(t);
+    // context of twice the thickness, but the model input stays below TILE_MAX
+    let m = margin(t);
+    const long = Math.max(b[2] - b[0], b[3] - b[1]);
+    m = Math.max(16, Math.min(m, Math.floor((TILE_MAX / s - long) / 2)));
+    return { c: [Math.max(0, b[0] - m), Math.max(0, b[1] - m), Math.min(rw, b[2] + m), Math.min(rh, b[3] + m)], s };
+  };
+
+  const all = bounds(grown, rw, 0, 0, rw, rh)!;
+  const whole = [all[0], all[1], all[2] + 1, all[3] + 1];
+  const one = cropAround(whole, 2 * maxOf(dist));
+  if (Math.max(one.c[2] - one.c[0], one.c[3] - one.c[1]) * one.s <= TILE_MAX) {
+    await fill(one.c, whole, one.s);
+  } else {
+    // long objects: cells of CELL source px, each with the thickness of its own part
+    for (let y = whole[1]; y < whole[3]; y += CELL) {
+      for (let x = whole[0]; x < whole[2]; x += CELL) {
+        const b = [x, y, Math.min(whole[2], x + CELL), Math.min(whole[3], y + CELL)];
+        let t = 0;
+        for (let yy = b[1]; yy < b[3]; yy++)
+          for (let xx = b[0]; xx < b[2]; xx++) if (todo[yy * rw + xx] || grown[yy * rw + xx]) t = Math.max(t, dist[yy * rw + xx]);
+        if (!t) continue;
+        const { c, s } = cropAround(b, Math.max(2, 2 * t));
+        await fill(c, b, s);
+      }
     }
   }
-  if (x1 < 0) return null;
-  // context around the object for the model; the soft edge of the patch needs a few pixels too
-  const size = Math.max(x1 - x0, y1 - y0) + 1;
-  const m = Math.round(Math.max(48, size * 1.5));
-  const grow = Math.max(3, Math.round(size * 0.04));
-  const cx0 = Math.max(0, x0 - m);
-  const cy0 = Math.max(0, y0 - m);
-  const cw = Math.min(w, x1 + m + 1) - cx0;
-  const ch = Math.min(h, y1 + m + 1) - cy0;
-
-  // grown mask (the model needs the whole object incl. its fringe) and a soft version for blending
-  const hard = new Uint8Array(cw * ch);
-  for (let y = 0; y < ch; y++) for (let x = 0; x < cw; x++) hard[y * cw + x] = mask[(cy0 + y) * w + cx0 + x];
-  const grown = dilate(hard, cw, ch, grow);
-  const soft = blur(grown, cw, ch, Math.max(1, Math.round(grow / 2)));
-
-  const maskImg = new ImageData(cw, ch);
-  for (let i = 0; i < grown.length; i++) {
-    const v = grown[i] ? 255 : 0;
-    maskImg.data[i * 4] = maskImg.data[i * 4 + 1] = maskImg.data[i * 4 + 2] = v;
-    maskImg.data[i * 4 + 3] = 255;
-  }
-  // LaMa was trained on ~512 px images: at full resolution large holes come out smeared and streaky.
-  // So the crop goes to the model at most MODEL_EDGE px long, the result is scaled back and gets grain.
-  const orig = cropImage(data, w, cx0, cy0, cw, ch);
-  const f = Math.min(1, MODEL_EDGE / Math.max(cw, ch));
-  const sw = Math.max(8, Math.round(cw * f));
-  const sh = Math.max(8, Math.round(ch * f));
-  const smallImg = scaled(canvasOf(orig), sw, sh);
-  const smallMask = scaled(canvasOf(maskImg), sw, sh);
-  {
-    // keep the scaled mask binary and rather a bit larger
-    const g = smallMask.getContext("2d", { willReadFrequently: true })!;
-    const d = g.getImageData(0, 0, sw, sh);
-    for (let i = 0; i < d.data.length; i += 4) d.data[i] = d.data[i + 1] = d.data[i + 2] = d.data[i] > 20 ? 255 : 0;
-    g.putImageData(d, 0, 0);
-  }
-  const res = await fetch("/api/ai/inpaint", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ image: toB64(smallImg), mask: toB64(smallMask) }),
-  });
-  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? `Entfernen fehlgeschlagen (${res.status})`);
-  const out = await pixelsOf(await res.blob(), cw, ch);
-  addGrain(orig, out, grown, cw, ch, Math.max(4, grow * 3));
 
   // patch = result where the soft mask is set
-  let px0 = cw;
-  let py0 = ch;
+  const soft = blur(grown, rw, rh, Math.max(1, Math.round(grow / 2)));
+  let px0 = rw;
+  let py0 = rh;
   let px1 = -1;
   let py1 = -1;
-  for (let y = 0; y < ch; y++) {
-    for (let x = 0; x < cw; x++) {
-      if (soft[y * cw + x] < 1 / 255) continue;
+  for (let y = 0; y < rh; y++) {
+    for (let x = 0; x < rw; x++) {
+      if (soft[y * rw + x] < 1 / 255) continue;
       if (x < px0) px0 = x;
       if (x > px1) px1 = x;
       if (y < py0) py0 = y;
@@ -195,38 +255,88 @@ export async function removeArea(data: Float32Array, w: number, h: number, mask:
   const patch = new ImageData(pw, ph);
   for (let y = 0; y < ph; y++) {
     for (let x = 0; x < pw; x++) {
-      const i = (py0 + y) * cw + px0 + x;
+      const i = (py0 + y) * rw + px0 + x;
       const o = (y * pw + x) * 4;
-      patch.data[o] = out.data[i * 4];
-      patch.data[o + 1] = out.data[i * 4 + 1];
-      patch.data[o + 2] = out.data[i * 4 + 2];
+      patch.data[o] = work.data[i * 4];
+      patch.data[o + 1] = work.data[i * 4 + 1];
+      patch.data[o + 2] = work.data[i * 4 + 2];
       patch.data[o + 3] = Math.round(soft[i] * 255);
     }
   }
   const blob = await new Promise<Blob>((ok, fail) => canvasOf(patch).toBlob((b) => (b ? ok(b) : fail(new Error("PNG fehlgeschlagen"))), "image/png"));
   const { id } = await api<{ id: string }>("/api/patches", { method: "POST", headers: { "content-type": "image/png" }, body: blob });
 
-  const rx0 = (cx0 + px0) / w;
-  const ry0 = (cy0 + py0) / h;
-  const rx1 = (cx0 + px0 + pw) / w;
-  const ry1 = (cy0 + py0 + ph) / h;
-  const cx = (rx0 + rx1) / 2;
-  const cy = (ry0 + ry1) / 2;
+  const nx0 = (rx0 + px0) / w;
+  const ny0 = (ry0 + py0) / h;
+  const nx1 = (rx0 + px0 + pw) / w;
+  const ny1 = (ry0 + py0 + ph) / h;
+  const cx = (nx0 + nx1) / 2;
+  const cy = (ny0 + ny1) / 2;
   return {
     x: cx,
     y: cy,
-    r: Math.max((rx1 - rx0) * w, (ry1 - ry0) * h) / 2 / Math.max(w, h),
+    r: Math.max((nx1 - nx0) * w, (ny1 - ny0) * h) / 2 / Math.max(w, h),
     sx: cx,
     sy: cy,
     mode: "ai",
     feather: 0,
     opacity: 1,
     patch: id,
-    rect: [rx0, ry0, rx1, ry1],
+    rect: [nx0, ny0, nx1, ny1],
   };
 }
 
-const MODEL_EDGE = 640;
+/** Largest hole thickness LaMa gets to see (model pixels). */
+const HOLE_EDGE = 160;
+/** Longest model input (model pixels) and the cell size (source pixels) for long objects. */
+const TILE_MAX = 1024;
+const CELL = 512;
+
+/** Bounding box [x0, y0, x1, y1] (inclusive) of the set pixels inside [bx0, bx1) × [by0, by1), or null. */
+function bounds(m: Uint8Array, w: number, bx0: number, by0: number, bx1: number, by1: number) {
+  let x0 = bx1;
+  let y0 = by1;
+  let x1 = -1;
+  let y1 = -1;
+  for (let y = by0; y < by1; y++) {
+    for (let x = bx0; x < bx1; x++) {
+      if (!m[y * w + x]) continue;
+      if (x < x0) x0 = x;
+      if (x > x1) x1 = x;
+      if (y < y0) y0 = y;
+      if (y > y1) y1 = y;
+    }
+  }
+  return x1 < 0 ? null : [x0, y0, x1, y1];
+}
+
+/** Chamfer distance (3-4) of every set pixel to the nearest unset one, in pixels. */
+function distance(m: Uint8Array, w: number, h: number) {
+  const d = new Float32Array(m.length);
+  const big = 1e9;
+  for (let i = 0; i < m.length; i++) d[i] = m[i] ? big : 0;
+  const at = (x: number, y: number) => (x < 0 || y < 0 || x >= w || y >= h ? 0 : d[y * w + x]);
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      const i = y * w + x;
+      if (!d[i]) continue;
+      d[i] = Math.min(d[i], at(x - 1, y) + 3, at(x, y - 1) + 3, at(x - 1, y - 1) + 4, at(x + 1, y - 1) + 4);
+    }
+  for (let y = h - 1; y >= 0; y--)
+    for (let x = w - 1; x >= 0; x--) {
+      const i = y * w + x;
+      if (!d[i]) continue;
+      d[i] = Math.min(d[i], at(x + 1, y) + 3, at(x, y + 1) + 3, at(x + 1, y + 1) + 4, at(x - 1, y + 1) + 4);
+    }
+  for (let i = 0; i < d.length; i++) d[i] /= 3;
+  return d;
+}
+
+function maxOf(a: Float32Array) {
+  let m = 0;
+  for (let i = 0; i < a.length; i++) if (a[i] > m) m = a[i];
+  return m;
+}
 
 function scaled(src: HTMLCanvasElement, w: number, h: number) {
   if (src.width === w && src.height === h) return src;
@@ -285,6 +395,38 @@ function addGrain(orig: ImageData, out: ImageData, mask: Uint8Array, w: number, 
       out.data[i * 4 + c] = Math.min(255, Math.max(0, Math.round(out.data[i * 4 + c] + n)));
     }
   }
+}
+
+/** Box blur (2 passes) of the RGB of `img`, written back only where `mask` is set. */
+function soften(img: ImageData, mask: Uint8Array, w: number, h: number, r: number) {
+  const n = w * h;
+  let a = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) for (let c = 0; c < 3; c++) a[i * 3 + c] = img.data[i * 4 + c];
+  let b = new Float32Array(n * 3);
+  const k = 2 * r + 1;
+  for (let pass = 0; pass < 2; pass++) {
+    for (let y = 0; y < h; y++)
+      for (let c = 0; c < 3; c++) {
+        let sum = 0;
+        for (let x = -r; x <= r; x++) sum += a[(y * w + Math.min(w - 1, Math.max(0, x))) * 3 + c];
+        for (let x = 0; x < w; x++) {
+          b[(y * w + x) * 3 + c] = sum / k;
+          sum += a[(y * w + Math.min(w - 1, x + r + 1)) * 3 + c] - a[(y * w + Math.max(0, x - r)) * 3 + c];
+        }
+      }
+    [a, b] = [b, a];
+    for (let x = 0; x < w; x++)
+      for (let c = 0; c < 3; c++) {
+        let sum = 0;
+        for (let y = -r; y <= r; y++) sum += a[(Math.min(h - 1, Math.max(0, y)) * w + x) * 3 + c];
+        for (let y = 0; y < h; y++) {
+          b[(y * w + x) * 3 + c] = sum / k;
+          sum += a[(Math.min(h - 1, y + r + 1) * w + x) * 3 + c] - a[(Math.max(0, y - r) * w + x) * 3 + c];
+        }
+      }
+    [a, b] = [b, a];
+  }
+  for (let i = 0; i < n; i++) if (mask[i]) for (let c = 0; c < 3; c++) img.data[i * 4 + c] = Math.round(a[i * 3 + c]);
 }
 
 function dilate(m: Uint8Array, w: number, h: number, r: number) {
