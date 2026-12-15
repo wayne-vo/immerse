@@ -12,8 +12,10 @@ RUN pip install torch torchvision --index-url https://download.pytorch.org/whl/c
  && pip uninstall -y opencv-python && pip install opencv-python-headless
 VOLUME /models
 EXPOSE 8080
-ENV MODEL=lama SEG_MODEL=sam2_1_tiny THREADS=2
+# EXTRA_MODELS are downloaded at start (once, into /models) so the app can switch to them
+ENV MODEL=lama EXTRA_MODELS=mat SEG_MODEL=sam2_1_tiny THREADS=2
 HEALTHCHECK --interval=30s --timeout=5s --start-period=300s \
   CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/v1/model', timeout=4)" || exit 1
-CMD OMP_NUM_THREADS=$THREADS iopaint start --host 0.0.0.0 --port 8080 --device cpu --model "$MODEL" --model-dir /models \
+CMD for m in $EXTRA_MODELS; do iopaint download --model "$m" --model-dir /models || true; done; \
+    export OMP_NUM_THREADS=$THREADS; exec iopaint start --host 0.0.0.0 --port 8080 --device cpu --model "$MODEL" --model-dir /models \
     --enable-interactive-seg --interactive-seg-model "$SEG_MODEL" --interactive-seg-device cpu

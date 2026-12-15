@@ -22,9 +22,12 @@
   `applySpots` setzt ihn in Vorschau und Export identisch ein. Ohne erreichbares IOPaint blendet die App „KI“ aus.
   Maßstab für LaMa nach der Dicke des Lochs (2 × größte Randentfernung ≤ `HOLE_EDGE` = 160 Modellpixel), nicht
   nach seiner Länge: dünne Objekte (Stangen, Kabel) in voller Auflösung, dicke verkleinert (sonst Schlieren),
-  dann Blockmuster glätten (`soften`) und Korn passend zur Umgebung (`addGrain`). Getestet und verworfen:
-  Feinstruktur aus der Umgebung kopieren (punktig, sichtbar), MAT (Farbpunkte, erfindet Objekte, >2,5 GB bei
-  1024 px), ZITS (verschmiert, 37 s), MI-GAN (Artefakte). LaMa ist auf CPU das beste Modell. Lange Objekte in Zellen
+  dann Blockmuster glätten (`soften`) und Korn passend zur Umgebung (`addGrain`). Dicke Objekte (LaMa-Maßstab < `MAT_BELOW` 0,4)
+  füllt MAT (`EXTRA_MODELS=mat`, Server wechselt per `/api/v1/model`) in einem Durchgang bei max. 512 px, mit
+  Wertebereich gestaucht (sonst Farbpunkte), Median gegen Ausreißer, Farbabgleich (`matchTone`, R-G/B-G je
+  Helligkeit nach oben begrenzt); dünne Zellen danach nochmals mit LaMa (MAT erfindet dort Objekte). MAT über
+  512 px braucht >2,5 GB. Getestet und verworfen: Feinstruktur aus der Umgebung kopieren (punktig), ZITS
+  (verschmiert, 37 s), MI-GAN (Artefakte). Lange Objekte in Zellen
   (`CELL` 512 px, Eingabe ≤ `TILE_MAX` 1024), bereits gefüllte Zellen dienen als Kontext. Kontext = 2 × Dicke.
   SAM-Masken werden geglättet und um ~2 SAM-Pixel erweitert. Patches alpha-gewichtet einsetzen (heal.ts).
 - Deploy: Push auf `main` → CT 184 baut innerhalb von 2 Minuten neu (immerse-deploy.timer). Kein CI nötig.

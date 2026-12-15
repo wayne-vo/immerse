@@ -10,6 +10,8 @@ export interface AiStatus {
   available: boolean;
   model?: string | null;
   segment?: boolean;
+  /** Fill models the server offers ("lama", "mat"). */
+  models?: string[];
   reason?: string;
 }
 
@@ -122,7 +124,7 @@ export async function segment(getData: () => Float32Array, w: number, h: number,
  * full resolution, only thick parts are scaled down. Long objects are filled cell by cell, each cell with its
  * own scale and with the already filled cells as context, so no model input gets larger than TILE_MAX.
  */
-export async function removeArea(data: Float32Array, w: number, h: number, mask: Uint8Array): Promise<Spot | null> {
+export async function removeArea(data: Float32Array, w: number, h: number, mask: Uint8Array, opt: { mat?: boolean } = {}): Promise<Spot | null> {
   const bb = bounds(mask, w, 0, 0, w, h);
   if (!bb) return null;
   // thickness of the raw selection (distance transform over its bounding box)
@@ -154,7 +156,7 @@ export async function removeArea(data: Float32Array, w: number, h: number, mask:
   const todo = new Uint8Array(grown);
 
   /** Fills `todo` inside crop c (region coordinates) at scale s and keeps the result inside `keep`. */
-  const fill = async (c: number[], keep: number[], s: number) => {
+  const fill = async (c: number[], keep: number[], s: number, mat = false) => {
     const [cx0, cy0, cx1, cy1] = c;
     const cw = cx1 - cx0;
     const ch = cy1 - cy0;
@@ -172,9 +174,15 @@ export async function removeArea(data: Float32Array, w: number, h: number, mask:
         maskImg.data[o * 4 + 3] = 255;
       }
     }
+    // Large holes: MAT gives far more natural texture than LaMa, but only up to 512 px (beyond that it invents
+    // objects and needs several GB). Its output overflows near white/black (coloured specks), so the input range is
+    // compressed, the result expanded again, and stray pixels are replaced by their median.
+    if (mat) s = Math.min(1, MAT_EDGE / Math.max(cw, ch));
     const sw = Math.max(8, Math.round(cw * s));
     const sh = Math.max(8, Math.round(ch * s));
+    if (mat) for (let i = 0; i < img.data.length; i += 4) for (let k = 0; k < 3; k++) img.data[i + k] = img.data[i + k] * RANGE_K + RANGE_OFF;
     const smallImg = scaled(canvasOf(img), sw, sh);
+    if (mat) for (let i = 0; i < img.data.length; i += 4) for (let k = 0; k < 3; k++) img.data[i + k] = (img.data[i + k] - RANGE_OFF) / RANGE_K;
     const smallMask = scaled(canvasOf(maskImg), sw, sh);
     if (s < 1) {
       // keep the scaled mask binary and rather a bit larger
@@ -186,14 +194,25 @@ export async function removeArea(data: Float32Array, w: number, h: number, mask:
     const res = await fetch("/api/ai/inpaint", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ image: toB64(smallImg), mask: toB64(smallMask) }),
+      body: JSON.stringify({ image: toB64(smallImg), mask: toB64(smallMask), model: mat ? "mat" : "lama" }),
     });
     if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? `Entfernen fehlgeschlagen (${res.status})`);
-    const out = await pixelsOf(await res.blob(), cw, ch);
-    if (s < 0.9) {
-      // scaled up, LaMa's own blocky texture would show as large "pixels": soften it, then add grain
-      if (s < 0.6) soften(out, hole, cw, ch, Math.round(0.6 / s));
+    let out: ImageData;
+    if (mat) {
+      const small = await pixelsOf(await res.blob());
+      despeckle(small);
+      for (let i = 0; i < small.data.length; i += 4) for (let k = 0; k < 3; k++) small.data[i + k] = (small.data[i + k] - RANGE_OFF) / RANGE_K;
+      out = await pixelsOf(await new Promise<Blob>((ok) => canvasOf(small).toBlob((b) => ok(b!), "image/png")), cw, ch);
+      matchTone(img, out, hole);
+      if (s < 0.6) soften(out, hole, cw, ch, Math.round(0.4 / s));
       addGrain(img, out, hole, cw, ch, Math.max(4, grow * 3));
+    } else {
+      out = await pixelsOf(await res.blob(), cw, ch);
+      if (s < 0.9) {
+        // scaled up, LaMa's own blocky texture would show as large "pixels": soften it, then add grain
+        if (s < 0.6) soften(out, hole, cw, ch, Math.round(0.6 / s));
+        addGrain(img, out, hole, cw, ch, Math.max(4, grow * 3));
+      }
     }
     for (let y = Math.max(keep[1], cy0); y < Math.min(keep[3], cy1); y++) {
       for (let x = Math.max(keep[0], cx0); x < Math.min(keep[2], cx1); x++) {
@@ -217,19 +236,37 @@ export async function removeArea(data: Float32Array, w: number, h: number, mask:
 
   const all = bounds(grown, rw, 0, 0, rw, rh)!;
   const whole = [all[0], all[1], all[2] + 1, all[3] + 1];
-  const one = cropAround(whole, 2 * maxOf(dist));
-  if (Math.max(one.c[2] - one.c[0], one.c[3] - one.c[1]) * one.s <= TILE_MAX) {
-    await fill(one.c, whole, one.s);
+  const tMax = Math.max(2, 2 * maxOf(dist));
+  /** Thickness of the part of the object inside cell b. */
+  const cellThick = (b: number[]) => {
+    let t = 0;
+    for (let yy = b[1]; yy < b[3]; yy++) for (let xx = b[0]; xx < b[2]; xx++) if (grown[yy * rw + xx]) t = Math.max(t, dist[yy * rw + xx]);
+    return t ? Math.max(2, 2 * t) : 0;
+  };
+  const cells: number[][] = [];
+  for (let y = whole[1]; y < whole[3]; y += CELL)
+    for (let x = whole[0]; x < whole[2]; x += CELL) cells.push([x, y, Math.min(whole[2], x + CELL), Math.min(whole[3], y + CELL)]);
+  if (opt.mat && scaleFor(tMax) < MAT_BELOW) {
+    // thick object: MAT over the whole object, then thin parts (poles, edges) again with LaMa at full detail,
+    // because MAT tends to invent objects in narrow, structured areas
+    await fill(cropAround(whole, tMax).c, whole, 1, true);
+    for (const b of cells) {
+      const t = cellThick(b);
+      if (!t || scaleFor(t) < MAT_BELOW) continue;
+      for (let yy = b[1]; yy < b[3]; yy++) for (let xx = b[0]; xx < b[2]; xx++) todo[yy * rw + xx] = grown[yy * rw + xx];
+      const { c, s } = cropAround(b, t);
+      await fill(c, b, s);
+    }
   } else {
-    // long objects: cells of CELL source px, each with the thickness of its own part
-    for (let y = whole[1]; y < whole[3]; y += CELL) {
-      for (let x = whole[0]; x < whole[2]; x += CELL) {
-        const b = [x, y, Math.min(whole[2], x + CELL), Math.min(whole[3], y + CELL)];
-        let t = 0;
-        for (let yy = b[1]; yy < b[3]; yy++)
-          for (let xx = b[0]; xx < b[2]; xx++) if (todo[yy * rw + xx] || grown[yy * rw + xx]) t = Math.max(t, dist[yy * rw + xx]);
+    const one = cropAround(whole, tMax);
+    if (Math.max(one.c[2] - one.c[0], one.c[3] - one.c[1]) * one.s <= TILE_MAX) {
+      await fill(one.c, whole, one.s);
+    } else {
+      // long objects: cells of CELL source px, each with the thickness of its own part
+      for (const b of cells) {
+        const t = cellThick(b);
         if (!t) continue;
-        const { c, s } = cropAround(b, Math.max(2, 2 * t));
+        const { c, s } = cropAround(b, t);
         await fill(c, b, s);
       }
     }
@@ -393,6 +430,76 @@ function addGrain(orig: ImageData, out: ImageData, mask: Uint8Array, w: number, 
     for (let c = 0; c < 3; c++) {
       const n = (shared * 0.8 + gauss() * 0.6) * add[c];
       out.data[i * 4 + c] = Math.min(255, Math.max(0, Math.round(out.data[i * 4 + c] + n)));
+    }
+  }
+}
+
+const MAT_EDGE = 512;
+/** MAT only for objects LaMa would have to scale below this (thick holes). */
+const MAT_BELOW = 0.4;
+
+/** Removes a colour cast of the model output: shifts the hole by the mean difference on the known pixels. */
+function matchTone(src: ImageData, out: ImageData, hole: Uint8Array) {
+  const sum = [0, 0, 0];
+  let n = 0;
+  for (let i = 0; i < hole.length; i++) {
+    if (hole[i]) continue;
+    for (let k = 0; k < 3; k++) sum[k] += out.data[i * 4 + k] - src.data[i * 4 + k];
+    n++;
+  }
+  if (!n) return;
+  for (let i = 0; i < hole.length; i++) if (hole[i]) for (let k = 0; k < 3; k++) out.data[i * 4 + k] -= sum[k] / n;
+  // colours the surroundings do not have at that brightness (MAT likes blue blobs in dark foliage):
+  // per brightness band, R-G and B-G may not exceed what the known pixels show
+  const BANDS = 12;
+  const lum = (d: Uint8ClampedArray, i: number) => (d[i * 4] * 0.3 + d[i * 4 + 1] * 0.59 + d[i * 4 + 2] * 0.11) | 0;
+  const rg: number[][] = Array.from({ length: BANDS }, () => []);
+  const bg: number[][] = Array.from({ length: BANDS }, () => []);
+  for (let i = 0; i < hole.length; i += hole[i] ? 1 : 3) {
+    if (hole[i]) continue;
+    const b = Math.min(BANDS - 1, (lum(src.data, i) * BANDS) >> 8);
+    rg[b].push(src.data[i * 4] - src.data[i * 4 + 1]);
+    bg[b].push(src.data[i * 4 + 2] - src.data[i * 4 + 1]);
+  }
+  const range = (v: number[]) => {
+    if (v.length < 40) return null;
+    v.sort((a, b) => a - b);
+    return [v[Math.floor(v.length * 0.04)], v[Math.ceil(v.length * 0.96) - 1]];
+  };
+  const rr = rg.map(range);
+  const br = bg.map(range);
+  // only cap the upper end: raising a channel would turn yellow foliage white next to bright sky
+  const clamp = (v: number, r: number[] | null) => (r ? Math.min(r[1], v) : v);
+  for (let i = 0; i < hole.length; i++) {
+    if (!hole[i]) continue;
+    const b = Math.min(BANDS - 1, (lum(out.data, i) * BANDS) >> 8);
+    const g = out.data[i * 4 + 1];
+    out.data[i * 4] = g + clamp(out.data[i * 4] - g, rr[b]);
+    out.data[i * 4 + 2] = g + clamp(out.data[i * 4 + 2] - g, br[b]);
+  }
+}
+const RANGE_K = 0.84;
+const RANGE_OFF = 20;
+
+/** Replaces pixels that differ from the 3×3 median of their channel by more than 60 (model specks). */
+function despeckle(img: ImageData) {
+  const { width: w, height: h, data } = img;
+  const src = new Uint8ClampedArray(data);
+  const v = new Array<number>(9);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4;
+      let off = false;
+      const med = [0, 0, 0];
+      for (let c = 0; c < 3; c++) {
+        let n = 0;
+        for (let dy = -1; dy <= 1; dy++)
+          for (let dx = -1; dx <= 1; dx++) v[n++] = src[(Math.min(h - 1, Math.max(0, y + dy)) * w + Math.min(w - 1, Math.max(0, x + dx))) * 4 + c];
+        v.sort((a, b) => a - b);
+        med[c] = v[4];
+        if (Math.abs(src[i + c] - v[4]) > 60) off = true;
+      }
+      if (off) for (let c = 0; c < 3; c++) data[i + c] = med[c];
     }
   }
 }
