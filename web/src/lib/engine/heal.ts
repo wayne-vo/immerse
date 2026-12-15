@@ -61,11 +61,17 @@ function applyPatch(data: Float32Array, w: number, h: number, s: Spot, p: Patch)
       const k10 = fx * (1 - fy);
       const k01 = (1 - fx) * fy;
       const k11 = fx * fy;
-      const a = (p.px[i00 + 3] * k00 + p.px[i10 + 3] * k10 + p.px[i01 + 3] * k01 + p.px[i11 + 3] * k11) * s.opacity;
+      // alpha-weighted, so the undefined colour of transparent patch pixels never bleeds into the edge
+      const a00 = p.px[i00 + 3] * k00;
+      const a10 = p.px[i10 + 3] * k10;
+      const a01 = p.px[i01 + 3] * k01;
+      const a11 = p.px[i11 + 3] * k11;
+      const sum = a00 + a10 + a01 + a11;
+      const a = sum * s.opacity;
       if (a <= 0) continue;
       const i = (y * w + x) * 3;
       for (let c = 0; c < 3; c++) {
-        const v2 = p.px[i00 + c] * k00 + p.px[i10 + c] * k10 + p.px[i01 + c] * k01 + p.px[i11 + c] * k11;
+        const v2 = (p.px[i00 + c] * a00 + p.px[i10 + c] * a10 + p.px[i01 + c] * a01 + p.px[i11 + c] * a11) / sum;
         data[i + c] = data[i + c] * (1 - a) + v2 * a;
       }
     }
