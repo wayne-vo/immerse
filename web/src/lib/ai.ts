@@ -103,6 +103,10 @@ export async function segment(getData: () => Float32Array, w: number, h: number,
   const img = await pixelsOf(await res.blob(), w, h);
   const m = new Uint8Array(w * h);
   for (let i = 0; i < m.length; i++) m[i] = img.data[i * 4 + 3] > 40 ? 1 : 0;
+  // the mask comes back blocky (coarse model output, square dilation): round its edges
+  const r = Math.max(1, Math.round((Math.max(w, h) / SEG_EDGE) * 3));
+  const soft = blur(m, w, h, r, false);
+  for (let i = 0; i < m.length; i++) m[i] = soft[i] > 0.5 ? 1 : 0;
   return m;
 }
 
@@ -129,7 +133,7 @@ export async function removeArea(data: Float32Array, w: number, h: number, mask:
   if (x1 < 0) return null;
   // context around the object for the model; the soft edge of the patch needs a few pixels too
   const size = Math.max(x1 - x0, y1 - y0) + 1;
-  const m = Math.round(Math.max(48, size * 0.8));
+  const m = Math.round(Math.max(48, size * 1.5));
   const grow = Math.max(3, Math.round(size * 0.04));
   const cx0 = Math.max(0, x0 - m);
   const cy0 = Math.max(0, y0 - m);
@@ -148,13 +152,29 @@ export async function removeArea(data: Float32Array, w: number, h: number, mask:
     maskImg.data[i * 4] = maskImg.data[i * 4 + 1] = maskImg.data[i * 4 + 2] = v;
     maskImg.data[i * 4 + 3] = 255;
   }
+  // LaMa was trained on ~512 px images: at full resolution large holes come out smeared and streaky.
+  // So the crop goes to the model at most MODEL_EDGE px long, the result is scaled back and gets grain.
+  const orig = cropImage(data, w, cx0, cy0, cw, ch);
+  const f = Math.min(1, MODEL_EDGE / Math.max(cw, ch));
+  const sw = Math.max(8, Math.round(cw * f));
+  const sh = Math.max(8, Math.round(ch * f));
+  const smallImg = scaled(canvasOf(orig), sw, sh);
+  const smallMask = scaled(canvasOf(maskImg), sw, sh);
+  {
+    // keep the scaled mask binary and rather a bit larger
+    const g = smallMask.getContext("2d", { willReadFrequently: true })!;
+    const d = g.getImageData(0, 0, sw, sh);
+    for (let i = 0; i < d.data.length; i += 4) d.data[i] = d.data[i + 1] = d.data[i + 2] = d.data[i] > 20 ? 255 : 0;
+    g.putImageData(d, 0, 0);
+  }
   const res = await fetch("/api/ai/inpaint", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ image: toB64(canvasOf(cropImage(data, w, cx0, cy0, cw, ch))), mask: toB64(canvasOf(maskImg)) }),
+    body: JSON.stringify({ image: toB64(smallImg), mask: toB64(smallMask) }),
   });
   if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? `Entfernen fehlgeschlagen (${res.status})`);
   const out = await pixelsOf(await res.blob(), cw, ch);
+  addGrain(orig, out, grown, cw, ch, Math.max(4, grow * 3));
 
   // patch = result where the soft mask is set
   let px0 = cw;
@@ -206,6 +226,67 @@ export async function removeArea(data: Float32Array, w: number, h: number, mask:
   };
 }
 
+const MODEL_EDGE = 640;
+
+function scaled(src: HTMLCanvasElement, w: number, h: number) {
+  if (src.width === w && src.height === h) return src;
+  const c = document.createElement("canvas");
+  c.width = w;
+  c.height = h;
+  const g = c.getContext("2d")!;
+  g.imageSmoothingQuality = "high";
+  g.drawImage(src, 0, 0, w, h);
+  return c;
+}
+
+/**
+ * The fill is smoother than the photo (scaled up, and LaMa itself smooths). Adds noise inside the mask so
+ * its fine detail matches the ring around it: per channel, std of the 3×3 high-pass outside vs. inside.
+ * Seeded, so the same fill always gets the same grain.
+ */
+function addGrain(orig: ImageData, out: ImageData, mask: Uint8Array, w: number, h: number, ring: number) {
+  const around = dilate(mask, w, h, ring);
+  const hp = (img: ImageData, x: number, y: number, c: number) => {
+    let s = 0;
+    for (let dy = -1; dy <= 1; dy++)
+      for (let dx = -1; dx <= 1; dx++) s += img.data[(Math.min(h - 1, Math.max(0, y + dy)) * w + Math.min(w - 1, Math.max(0, x + dx))) * 4 + c];
+    return img.data[(y * w + x) * 4 + c] - s / 9;
+  };
+  const acc = { ring: [0, 0, 0], fill: [0, 0, 0], nr: 0, nf: 0 };
+  for (let y = 0; y < h; y += 2) {
+    for (let x = 0; x < w; x += 2) {
+      const i = y * w + x;
+      if (mask[i]) {
+        for (let c = 0; c < 3; c++) acc.fill[c] += hp(out, x, y, c) ** 2;
+        acc.nf++;
+      } else if (around[i]) {
+        for (let c = 0; c < 3; c++) acc.ring[c] += hp(orig, x, y, c) ** 2;
+        acc.nr++;
+      }
+    }
+  }
+  if (!acc.nr || !acc.nf) return;
+  // high-pass of white noise keeps 8/9 of its variance
+  const add = [0, 1, 2].map((c) => Math.min(12, Math.sqrt(Math.max(0, acc.ring[c] / acc.nr - acc.fill[c] / acc.nf) * (9 / 8))));
+  if (add.every((v) => v < 0.5)) return;
+  let seed = (w * 73856093) ^ (h * 19349663);
+  const rnd = () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const gauss = () => Math.sqrt(-2 * Math.log(rnd() + 1e-12)) * Math.cos(2 * Math.PI * rnd());
+  for (let i = 0; i < w * h; i++) {
+    if (!mask[i]) continue;
+    const shared = gauss();
+    for (let c = 0; c < 3; c++) {
+      const n = (shared * 0.8 + gauss() * 0.6) * add[c];
+      out.data[i * 4 + c] = Math.min(255, Math.max(0, Math.round(out.data[i * 4 + c] + n)));
+    }
+  }
+}
+
 function dilate(m: Uint8Array, w: number, h: number, r: number) {
   // separable square dilation, then the corners are fine for a mask edge
   const a = new Uint8Array(m.length);
@@ -237,7 +318,7 @@ function dilate(m: Uint8Array, w: number, h: number, r: number) {
 }
 
 /** Box blur (3 passes ≈ gaussian) of a 0/1 mask into 0…1 floats. */
-function blur(m: Uint8Array, w: number, h: number, r: number) {
+function blur(m: Uint8Array, w: number, h: number, r: number, keepInside = true) {
   let a = Float32Array.from(m);
   let b = new Float32Array(a.length);
   for (let pass = 0; pass < 3; pass++) {
@@ -261,7 +342,7 @@ function blur(m: Uint8Array, w: number, h: number, r: number) {
     [a, b] = [b, a];
   }
   // keep the inside of the object fully replaced
-  for (let i = 0; i < a.length; i++) if (m[i]) a[i] = Math.max(a[i], 1);
+  if (keepInside) for (let i = 0; i < a.length; i++) if (m[i]) a[i] = Math.max(a[i], 1);
   return a;
 }
 

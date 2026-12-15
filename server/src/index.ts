@@ -282,7 +282,8 @@ app.put("/api/recipes/:id/thumb", async (c) => {
 
 app.get("/api/recipes/:id/thumb", (c) => {
   const f = thumbFile(c.req.param("id"));
-  if (!fs.existsSync(f)) return c.json({ error: "Kein Vorschaubild" }, 404);
+  // not uploaded yet (the recipe is saved first): show the original instead of a broken image
+  if (!fs.existsSync(f)) return c.redirect(`/api/assets/${c.req.param("id")}/thumb`, 302);
   return new Response(fs.readFileSync(f), { headers: { "content-type": "image/jpeg", "cache-control": "no-cache" } });
 });
 
