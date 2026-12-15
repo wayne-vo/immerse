@@ -104,6 +104,8 @@ export interface AuthState {
 export interface UserListItem extends User {
   createdAt: number;
   immich: boolean;
+  twoFactor: boolean;
+  passkeys: number;
 }
 
 export interface Job {
@@ -140,4 +142,10 @@ export interface ImportResult {
   id: string;
   status: "created" | "duplicate" | "replaced";
   size: number;
+}
+
+export interface SecurityState {
+  totp: boolean;
+  recoveryLeft: number;
+  passkeys: { id: string; name: string; createdAt: number; lastUsedAt: number | null }[];
 }

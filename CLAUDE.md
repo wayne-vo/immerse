@@ -27,3 +27,7 @@
   streamt nach `data/tmp` und lädt per `fs.openAsBlob` zu Immich hoch.
 - iOS-Web-App: `#status-strip` + `apple-mobile-web-app-status-bar-style=default` (wie Intersphere),
   `#root` polstert oben `--top-strip` und unten die Safe Area. Kein `<label>` um mehrere Buttons (Field).
+- 2FA/Passkeys (`server/src/security.ts`, wie Intersphere): TOTP-Geheimnis in `users.totp_secret`, Codes nur
+  einmal (`totp_last_step`), Wiederherstellungscodes gehasht. Login mit 2FA: `/api/auth/login` → `challenge`
+  → `/api/auth/login/2fa`. Passkey ersetzt Passwort + Code. Relying Party aus `PUBLIC_URL` bzw. Forwarded-Headern.
+  Admin kann beides zurücksetzen (`PUT /api/users/:id {resetSecurity:true}`).

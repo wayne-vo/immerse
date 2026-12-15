@@ -159,6 +159,28 @@ const migrations: (string | (() => void))[] = [
      folder_id INTEGER NOT NULL REFERENCES album_folders(id) ON DELETE CASCADE,
      PRIMARY KEY (user_id, album_id)
    );`,
+
+  // v4: second factor (authenticator app + recovery codes) and passkeys (Face ID / Touch ID / security key).
+  `ALTER TABLE users ADD COLUMN totp_secret TEXT;
+   ALTER TABLE users ADD COLUMN totp_pending TEXT;
+   ALTER TABLE users ADD COLUMN totp_last_step INTEGER NOT NULL DEFAULT 0;
+   CREATE TABLE recovery_codes (
+     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+     code_hash TEXT NOT NULL,
+     used_at INTEGER,
+     PRIMARY KEY (user_id, code_hash)
+   );
+   CREATE TABLE passkeys (
+     id TEXT PRIMARY KEY,
+     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+     public_key BLOB NOT NULL,
+     counter INTEGER NOT NULL DEFAULT 0,
+     transports TEXT,
+     name TEXT NOT NULL,
+     created_at INTEGER NOT NULL,
+     last_used_at INTEGER
+   );
+   CREATE INDEX passkeys_user ON passkeys (user_id);`,
 ];
 
 const version = (db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version;
