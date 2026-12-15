@@ -138,7 +138,8 @@ function Grid({ onCatalog, onPanel, panelOpen }: { onCatalog?: () => void; onPan
   const scope = useApp((s) => s.scope);
   const all = useApp((s) => s.assets);
   const rawOnly = useApp((s) => s.rawOnly);
-  const list = useMemo(() => (rawOnly ? all.filter((a) => a.raw) : all), [all, rawOnly]);
+  // "Bearbeitet" drops a photo as soon as it is reset (the list itself only reloads with the scope)
+  const list = useMemo(() => all.filter((a) => (!rawOnly || a.raw) && (scope.kind !== "edited" || a.edited)), [all, rawOnly, scope.kind]);
   const selection = useApp((s) => s.selection);
   const current = useApp((s) => s.current);
   const sel = useMemo(() => new Set(selection), [selection]);

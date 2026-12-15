@@ -120,6 +120,8 @@ export function Develop() {
     url: null,
   });
   const [aiBusy, setAiBusy] = useState<string | null>(null);
+  /** "Entfernen" with the local AI instead of the classic fill (one tap = circle filled by LaMa) */
+  const [quickAi, setQuickAi] = useState(false);
   const aiTool = ai?.segment ? aiToolPick : "brush";
   const peekTimer = useRef(0);
   const [view, setView] = useState({ w: 800, h: 600 });
@@ -643,6 +645,30 @@ export function Develop() {
       setAiBusy(null);
     }
   };
+  /** Entfernen with KI: fills the brush circle at (x, y) with LaMa. */
+  const aiCircle = async (x: number, y: number, rad: number) => {
+    if (!src || aiBusy) return;
+    const long = Math.max(W, H);
+    const cx = x * W;
+    const cy = y * H;
+    const rp = rad * long;
+    const mask = new Uint8Array(W * H);
+    for (let yy = Math.max(0, Math.floor(cy - rp)); yy <= Math.min(H - 1, Math.ceil(cy + rp)); yy++)
+      for (let xx = Math.max(0, Math.floor(cx - rp)); xx <= Math.min(W - 1, Math.ceil(cx + rp)); xx++)
+        if ((xx - cx) ** 2 + (yy - cy) ** 2 <= rp * rp) mask[yy * W + xx] = 1;
+    setAiBusy("KI entfernt …");
+    try {
+      const spot = await removeArea(spotData(), W, H, mask);
+      if (!spot) return;
+      const p = await loadPatch(spot.patch!);
+      setPatches((old) => new Map(old).set(spot.patch!, p));
+      commit("KI-Entfernen", { ...rRef.current, spots: [...rRef.current.spots, spot] });
+    } catch (e) {
+      toast((e as Error).message, "error");
+    } finally {
+      setAiBusy(null);
+    }
+  };
   const aiHas = aiSel.strokes.length > 0 || !!aiSel.sam;
   const aiBar = (
     <>
@@ -687,6 +713,20 @@ export function Develop() {
         ))}
       </div>
       {brush.mode === "ai" && aiBar}
+      {brush.mode === "remove" && ai?.available && (
+        <div className="flex gap-1 rounded-lg bg-surface-2 p-0.5">
+          {([false, true] as const).map((v) => (
+            <button
+              key={String(v)}
+              onClick={() => setQuickAi(v)}
+              className={cn("flex items-center gap-1.5 rounded-md px-2.5 py-1 font-semibold", quickAi === v ? "bg-surface-3 text-fg" : "text-subtle")}
+            >
+              {v && <Sparkles className="size-3.5" />}
+              {v ? "KI" : "Normal"}
+            </button>
+          ))}
+        </div>
+      )}
       <div className={cn("w-44", brush.mode === "ai" && aiTool === "tap" && "hidden")}>
         <Slider
           label="Größe"
@@ -705,7 +745,7 @@ export function Develop() {
           def={12}
         />
       </div>
-      <div className={cn("w-36", brush.mode === "ai" && "hidden")}>
+      <div className={cn("w-36", (brush.mode === "ai" || (brush.mode === "remove" && quickAi && ai?.available)) && "hidden")}>
         <Slider
           label="Weiche Kante"
           value={Math.round(brush.feather * 100)}
@@ -737,7 +777,11 @@ export function Develop() {
           ? aiTool === "tap"
             ? "Objekt antippen, KI wählt es aus (Alt-Klick nimmt weg). Dann „Entfernen“."
             : "Über das Objekt malen, dann „Entfernen“."
-          : `${r.spots.length} Punkte · Klicken setzt einen Punkt, Quelle wird automatisch gewählt`}
+          : brush.mode === "remove" && quickAi && ai?.available
+            ? "Antippen: die KI füllt den Kreis"
+            : brush.mode === "remove"
+              ? `${r.spots.length} Punkte · Antippen entfernt den Kreis`
+              : `${r.spots.length} Punkte · Klicken setzt einen Punkt, Quelle wird automatisch gewählt`}
       </span>
       <div className="flex-1" />
       <Button size="sm" variant="primary" onClick={() => setTool("none")}>
@@ -895,15 +939,18 @@ export function Develop() {
               zoom={zv.s}
               pan={zv}
               blocked={(t) => multiAt.current >= t}
+              layer={viewRef.current}
               onSelect={setSelSpot}
               onAdd={(x, y) => {
+                if (brush.mode === "remove" && quickAi && ai?.available) return void aiCircle(x, y, brush.r);
                 // sample the source from the pixels with the existing spots applied
                 const data = new Float32Array(src.data);
                 if (r.spots.length) applySpots(data, W, H, r.spots, patches);
                 const s = autoSource(data, W, H, x, y, brush.r);
                 const spot: Spot = { x, y, r: brush.r, sx: s.sx, sy: s.sy, mode: brush.mode, feather: brush.feather, opacity: 1 };
                 commit(MODE_LABEL[brush.mode], { ...r, spots: [...r.spots, spot] });
-                setSelSpot(r.spots.length);
+                // "Entfernen" shows the result right away; heal/clone select the spot to adjust the source
+                setSelSpot(brush.mode === "remove" ? -1 : r.spots.length);
               }}
               onMove={(i, x, y, which) => {
                 const spots = r.spots.map((s, k) => {
