@@ -24,7 +24,8 @@ zurück nach Immich gelegt. Das RAW wandert danach in den Immich-Papierkorb.
 - **Entwickeln** (Lightroom-Layout): Weißabgleich, Belichtung, Kontrast, Lichter, Tiefen, Weiß, Schwarz,
   Struktur, Klarheit, Dunst entfernen, Dynamik, Sättigung, Gradationskurve (RGB + Kanäle), HSL für 8
   Farbbereiche, Schärfen, Vignette, Körnung, Freistellen/Drehen/Spiegeln/Ausrichten, Bereichsreparatur
-  (Reparieren/Kopieren), Histogramm, Vorher/Nachher, Verlauf mit Rückgängig
+  (Entfernen wie ein Retuschepinsel für Pickel und Flecken, Reparieren, Kopieren), Zoom per Pinch, Doppeltippen,
+  Strg+Mausrad oder Z, Histogramm, Vorher/Nachher, Verlauf mit Rückgängig
 - **Massenbearbeitung**: Einstellungen kopieren/einfügen, synchronisieren auf die Auswahl, „Vorherige“,
   Presets (mit Auswahl der Gruppen)
 - **Finalisieren**: JPEG in voller Auflösung, EXIF des Originals (exiftool), Upload als neues Asset,
