@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { ChevronDown, Loader2, X } from "lucide-react";
+import { ChevronDown, ChevronsDownUp, ChevronsUpDown, Loader2, RotateCcw, SquarePen, X } from "lucide-react";
+import { onMenu, type MenuEntry } from "./Menu";
 
 export function cn(...parts: (string | false | null | undefined)[]) {
   return parts.filter(Boolean).join(" ");
@@ -101,7 +102,7 @@ export function Checkbox({ checked, onChange, label }: { checked: boolean; onCha
   );
 }
 
-/** Collapsible panel section with a Lightroom-style header. */
+/** Collapsible panel section with a Lightroom-style header. Right click: own entries + open/close sections. */
 export function Section({
   title,
   children,
@@ -109,6 +110,7 @@ export function Section({
   right,
   id,
   bare,
+  menu,
 }: {
   title: string;
   children: ReactNode;
@@ -117,23 +119,51 @@ export function Section({
   id?: string;
   /** Only the content, without header (used inside the touch tool panels). */
   bare?: boolean;
+  /** Extra context menu entries for this section (shown above the open/close entries). */
+  menu?: () => MenuEntry[];
 }) {
   const key = id ? `immerse.section.${id}` : null;
-  const [open, setOpen] = useState(() => {
+  const ref = useRef<HTMLElement>(null);
+  const [open, setOpenState] = useState(() => {
     if (!key) return defaultOpen;
     const v = localStorage.getItem(key);
     return v === null ? defaultOpen : v === "1";
   });
+  const setOpen = (v: boolean) => {
+    setOpenState(v);
+    if (key) localStorage.setItem(key, v ? "1" : "0");
+  };
+  const setRef = useRef(setOpen);
+  setRef.current = setOpen;
+  useEffect(() => {
+    const h = (e: Event) => {
+      const d = (e as CustomEvent<SectionsEvent>).detail;
+      if (!ref.current || !d.scope.contains(ref.current)) return;
+      setRef.current(d.solo ? d.solo === ref.current : d.open);
+    };
+    window.addEventListener("immerse:sections", h);
+    return () => window.removeEventListener("immerse:sections", h);
+  }, []);
   if (bare) return <div className="px-3 pb-3 touch:px-4 touch:pb-4">{children}</div>;
+  const all = (detail: Omit<SectionsEvent, "scope">) =>
+    window.dispatchEvent(new CustomEvent<SectionsEvent>("immerse:sections", { detail: { scope: ref.current?.closest("aside") ?? document.body, ...detail } }));
   return (
-    <section className="border-b border-line">
+    <section
+      ref={ref}
+      className="border-b border-line"
+      onContextMenu={onMenu(() => [
+        ...(menu?.() ?? []),
+        "-",
+        { label: open ? `„${title}“ zuklappen` : `„${title}“ aufklappen`, icon: <ChevronDown className={cn(!open && "-rotate-90")} />, onClick: () => setOpen(!open) },
+        { label: "Nur diesen Abschnitt offen", icon: <ChevronsDownUp />, onClick: () => all({ open: false, solo: ref.current }) },
+        { label: "Alle aufklappen", icon: <ChevronsUpDown />, onClick: () => all({ open: true }) },
+        { label: "Alle zuklappen", icon: <ChevronsDownUp />, onClick: () => all({ open: false }) },
+      ])}
+    >
       <div className="flex h-9 items-center gap-2 px-3 touch:h-12 touch:px-4">
         <button
           type="button"
-          onClick={() => {
-            setOpen(!open);
-            if (key) localStorage.setItem(key, open ? "0" : "1");
-          }}
+          onClick={() => setOpen(!open)}
           className="flex flex-1 items-center gap-1.5 text-left text-[12px] font-semibold tracking-wide text-fg/90 hover:text-fg touch:text-[15px]"
         >
           <ChevronDown className={cn("size-3.5 text-subtle transition", !open && "-rotate-90")} />
@@ -145,6 +175,8 @@ export function Section({
     </section>
   );
 }
+
+type SectionsEvent = { scope: Element; open: boolean; solo?: Element | null };
 
 /**
  * Slider row: label, value (editable), slider. Double-click (or double-tap) the label or the slider
@@ -191,7 +223,14 @@ export function Slider({
   const shown = format ? format(value) : value > 0 && min < 0 ? `+${round(value, step)}` : String(round(value, step));
   const changed = Math.abs(value - def) > 1e-9;
   return (
-    <div className={cn("group py-[3px] touch:py-1.5", disabled && "pointer-events-none opacity-40")}>
+    <div
+      className={cn("group py-[3px] touch:py-1.5", disabled && "pointer-events-none opacity-40")}
+      onContextMenu={onMenu(() => [
+        { heading: `${label}: ${shown}` },
+        { label: "Zurücksetzen", icon: <RotateCcw />, disabled: !changed, onClick: reset },
+        { label: "Wert eingeben …", icon: <SquarePen />, onClick: () => setEditing(String(round(value, step))) },
+      ])}
+    >
       <div className="flex items-center justify-between text-[12px] touch:text-[15px]">
         <button type="button" onDoubleClick={reset} className={cn("truncate text-left", changed ? "text-fg" : "text-muted")} title="Doppelklick: zurücksetzen">
           {label}

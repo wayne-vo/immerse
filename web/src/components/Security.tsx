@@ -22,7 +22,7 @@ function RecoveryCodes({ codes, onDone }: { codes: string[]; onDone: () => void 
         <b>Wiederherstellungscodes</b> – jetzt sicher aufbewahren (z. B. im Passwort-Manager). Jeder Code funktioniert einmal, falls das Handy fehlt. Sie werden
         nur dieses eine Mal angezeigt.
       </p>
-      <div className="grid grid-cols-2 gap-x-4 gap-y-1 rounded-lg bg-bg/60 p-3 font-mono text-[13px] tabular-nums sm:grid-cols-5">
+      <div data-copy={text} className="grid grid-cols-2 gap-x-4 gap-y-1 rounded-lg bg-bg/60 p-3 font-mono text-[13px] tabular-nums select-text sm:grid-cols-5">
         {codes.map((c) => (
           <span key={c}>{c}</span>
         ))}
@@ -263,7 +263,7 @@ export function SecuritySettings() {
                 In Authenticator-App öffnen
               </a>
               <div className="text-subtle">Oder Schlüssel von Hand eingeben:</div>
-              <div className="font-mono text-[12.5px] break-all text-fg select-all">{setup.secret.replace(/(.{4})/g, "$1 ").trim()}</div>
+              <div data-copy={setup.secret} className="font-mono text-[12.5px] break-all text-fg select-all">{setup.secret.replace(/(.{4})/g, "$1 ").trim()}</div>
             </div>
           </div>
           <div className="flex gap-2">

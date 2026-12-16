@@ -1,7 +1,9 @@
 import { useState } from "react";
 import type { LensInfo } from "../../lib/api";
 import { DEF, HSL_BANDS, type Full } from "../../lib/engine/recipe";
+import { RotateCcw, Wand2 } from "lucide-react";
 import { cn, Section, Slider, Toggle } from "../ui";
+import type { MenuEntry } from "../Menu";
 import { CurveEditor } from "./CurveEditor";
 
 export interface EditApi {
@@ -15,6 +17,16 @@ export interface EditApi {
 }
 
 type BasicKey = keyof Full["basic"];
+
+/** Context menu of a panel section: reset its groups (like Lightroom's double click on the panel name). */
+function resetMenu({ r, commit }: EditApi, title: string, groups: (keyof Full)[]) {
+  return (): MenuEntry[] => {
+    const changed = groups.some((g) => JSON.stringify(r[g]) !== JSON.stringify(DEF[g]));
+    const next = { ...r };
+    for (const g of groups) (next as Record<string, unknown>)[g] = DEF[g];
+    return [{ label: `${title} zurücksetzen`, icon: <RotateCcw />, disabled: !changed, onClick: () => commit(`${title} zurückgesetzt`, next) }];
+  };
+}
 
 const SUB = "mb-1 text-[11px] font-semibold tracking-wide text-subtle uppercase touch:mt-1 touch:text-[12.5px]";
 
@@ -35,6 +47,7 @@ const PRESENCE: { k: BasicKey; label: string }[] = [
 ];
 
 export function BasicPanel({ r, set, commit, onAuto }: EditApi & { onAuto?: () => void }) {
+  const menu = resetMenu({ r, set, commit }, "Grundeinstellungen", ["wb", "basic"]);
   const b = (k: BasicKey, label: string, min: number, max: number, step = 1) => (
     <Slider
       key={k}
@@ -52,6 +65,7 @@ export function BasicPanel({ r, set, commit, onAuto }: EditApi & { onAuto?: () =
     <Section
       title="Grundeinstellungen"
       id="basic"
+      menu={() => [onAuto && { label: "Automatisch", icon: <Wand2 />, onClick: onAuto }, ...menu()]}
       right={
         onAuto && (
           <button onClick={onAuto} className="rounded-md px-2 py-0.5 text-[11px] font-semibold text-accent hover:bg-accent-soft">
@@ -89,7 +103,7 @@ export function BasicPanel({ r, set, commit, onAuto }: EditApi & { onAuto?: () =
 
 export function CurvePanel({ r, set, commit, bare }: EditApi) {
   return (
-    <Section title="Gradationskurve" id="curve" defaultOpen={false} bare={bare}>
+    <Section title="Gradationskurve" id="curve" defaultOpen={false} bare={bare} menu={resetMenu({ r, set, commit }, "Gradationskurve", ["curve"])}>
       <CurveEditor curve={r.curve} onChange={(c) => set({ ...r, curve: c })} onCommit={(c) => commit("Gradationskurve", { ...r, curve: c })} />
     </Section>
   );
@@ -99,7 +113,7 @@ export function HslPanel({ r, set, commit, bare }: EditApi) {
   const [tab, setTab] = useState<"hue" | "sat" | "lum">("hue");
   const labels = { hue: "Farbton", sat: "Sättigung", lum: "Luminanz" } as const;
   return (
-    <Section title="HSL / Farbe" id="hsl" defaultOpen={false} bare={bare}>
+    <Section title="HSL / Farbe" id="hsl" defaultOpen={false} bare={bare} menu={resetMenu({ r, set, commit }, "HSL", ["hsl"])}>
       <div className="mb-2 flex gap-1 rounded-lg bg-surface-2 p-0.5">
         {(["hue", "sat", "lum"] as const).map((t) => (
           <button
@@ -155,7 +169,7 @@ export function DetailPanel({ r, set, commit, bare }: EditApi) {
     />
   );
   return (
-    <Section title="Details" id="detail" defaultOpen={false} bare={bare}>
+    <Section title="Details" id="detail" defaultOpen={false} bare={bare} menu={resetMenu({ r, set, commit }, "Details", ["detail"])}>
       <div className={SUB}>Schärfen</div>
       {d("sharpen", "Betrag", 0, 150)}
       {d("radius", "Radius", 0.5, 3, 0.1)}
@@ -186,7 +200,7 @@ export function LensPanel({ r, set, commit, bare, info, jpeg }: EditApi & { info
   );
   const p = info?.profile;
   return (
-    <Section title="Objektivkorrektur" id="lens" defaultOpen={false} bare={bare}>
+    <Section title="Objektivkorrektur" id="lens" defaultOpen={false} bare={bare} menu={resetMenu({ r, set, commit }, "Objektivkorrektur", ["lens"])}>
       <div className={SUB}>Profil</div>
       <div className="py-1">
         <Toggle checked={l.profile} onChange={(v) => commit(v ? "Objektivprofil an" : "Objektivprofil aus", put({ profile: v }))} label="Profilkorrektur aktivieren" />
@@ -252,7 +266,7 @@ export function EffectsPanel({ r, set, commit, bare }: EditApi) {
     />
   );
   return (
-    <Section title="Effekte" id="effects" defaultOpen={false} bare={bare}>
+    <Section title="Effekte" id="effects" defaultOpen={false} bare={bare} menu={resetMenu({ r, set, commit }, "Effekte", ["effects"])}>
       <div className={SUB}>Vignettierung nach Freistellen</div>
       {e("vignette", "Betrag", -100, 100)}
       {e("midpoint", "Mittelpunkt", 0, 100)}

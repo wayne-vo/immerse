@@ -11,7 +11,8 @@ import { measure } from "../lib/sharpness";
 import { getState, setState, useApp, visibleAssets } from "../lib/store";
 import { useLayout } from "../lib/layout";
 import { cn, IconButton, toast, Toggle } from "./ui";
-import { openPhotoMenu } from "./ContextMenu";
+import { openPhotoMenu, PhotoButton } from "./ContextMenu";
+import { onMenu } from "./Menu";
 
 // ---- Controls -------------------------------------------------------------------------------
 
@@ -556,8 +557,9 @@ function SeriesStrip({ series, current }: { series: SeriesInfo; current: string 
         const x = byId.get(id);
         if (!x) return null;
         return (
-          <button
+          <PhotoButton
             key={id}
+            id={id}
             onClick={() => setState({ current: id, selection: [id], anchor: id })}
             className={cn(
               "relative h-12 w-16 shrink-0 overflow-hidden rounded-md border-2 touch:h-14 touch:w-20",
@@ -568,7 +570,7 @@ function SeriesStrip({ series, current }: { series: SeriesInfo; current: string 
             {series.best === id && <Crosshair className="absolute top-0.5 right-0.5 size-3.5 rounded-full bg-white p-px text-black" />}
             {x.flag === 1 && <Flag className="absolute bottom-0.5 left-0.5 size-3.5 rounded bg-white p-px text-black" />}
             {x.flag === -1 && <FlagOff className="absolute bottom-0.5 left-0.5 size-3.5 rounded bg-danger p-px text-black" />}
-          </button>
+          </PhotoButton>
         );
       })}
     </div>
@@ -606,6 +608,12 @@ function SeriesReview() {
     if (r.rejected) toast(`${r.series} Serien: Schärfstes markiert, ${r.rejected} abgelehnt`, "success", undoAction);
     else toast("Keine Serie mit unmarkierten Fotos");
   };
+  const keepBest = async (ser: SeriesInfo) => {
+    if (!ser.best) return toast("Serie wird noch auf Schärfe geprüft …");
+    const r = await sortSeries(ser.ids);
+    if (r.rejected) toast(`Schärfstes markiert, ${r.rejected} abgelehnt`, "success", undoAction);
+    else toast("Nichts zu tun: alle Fotos sind schon markiert");
+  };
   const h = layout === "phone" ? 96 : layout === "tablet" ? 150 : 132;
   return (
     <div className="fixed inset-0 z-40 flex flex-col bg-canvas pt-[var(--top-strip,0px)] pb-[env(safe-area-inset-bottom)]">
@@ -633,7 +641,20 @@ function SeriesReview() {
         {shown.map((ser, n) => {
           const first = byId.get(ser.ids[0]);
           return (
-            <section key={ser.key} className="border-b border-line px-3 py-2.5 touch:px-4">
+            <section
+              key={ser.key}
+              className="border-b border-line px-3 py-2.5 touch:px-4"
+              onContextMenu={onMenu(() => [
+                { heading: `Serie ${n + 1} · ${ser.ids.length} Fotos` },
+                { label: "Serie ansehen", icon: <Columns2 />, onClick: () => openSeries(ser.ids) },
+                { label: "Schärfstes behalten", icon: <Crosshair />, onClick: () => keepBest(ser) },
+                { label: "Alle markieren", icon: <Flag />, onClick: () => setFlag(ser.ids, 1) },
+                { label: "Alle ablehnen", icon: <FlagOff />, onClick: () => setFlag(ser.ids, -1) },
+                { label: "Markierungen aufheben", icon: <Undo2 />, onClick: () => setFlag(ser.ids, 0) },
+                "-",
+                { label: "Rückgängig", icon: <Undo2 />, hint: "⌘Z", onClick: () => undo() },
+              ])}
+            >
               <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1">
                 <span className="text-[12.5px] font-semibold touch:text-[14.5px]">
                   Serie {n + 1} · {ser.ids.length} Fotos
@@ -646,12 +667,7 @@ function SeriesReview() {
                 <span className="flex-1" />
                 <button
                   className="flex items-center gap-1 rounded-md px-2 py-1 text-[12px] font-semibold text-muted hover:bg-surface-2 hover:text-fg touch:text-[13.5px]"
-                  onClick={async () => {
-                    if (!ser.best) return toast("Serie wird noch auf Schärfe geprüft …");
-                    const r = await sortSeries(ser.ids);
-                    if (r.rejected) toast(`Schärfstes markiert, ${r.rejected} abgelehnt`, "success", undoAction);
-                    else toast("Nichts zu tun: alle Fotos sind schon markiert");
-                  }}
+                  onClick={() => void keepBest(ser)}
                 >
                   <Crosshair className="size-3.5" /> Schärfstes behalten
                 </button>
@@ -669,7 +685,8 @@ function SeriesReview() {
                   const ratio = a.width && a.height ? a.width / a.height : 1.5;
                   return (
                     <div key={id} className="flex shrink-0 flex-col items-center gap-1">
-                      <button
+                      <PhotoButton
+                        id={id}
                         onClick={() => openLoupe(id)}
                         title="Groß ansehen"
                         style={{ height: h, width: Math.round(h * ratio) }}
@@ -692,7 +709,7 @@ function SeriesReview() {
                             {a.flag === 1 ? <Flag className="size-3.5" /> : <FlagOff className="size-3.5" />}
                           </span>
                         )}
-                      </button>
+                      </PhotoButton>
                       <FlagButtons value={a.flag} onChange={(f) => void setFlag([id], f)} />
                     </div>
                   );

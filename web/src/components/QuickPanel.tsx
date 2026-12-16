@@ -4,7 +4,8 @@
  */
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ClipboardCopy, ClipboardPaste, Plus, RefreshCcw, Send, Trash2, Wand2 } from "lucide-react";
+import { ClipboardCopy, ClipboardPaste, Pencil, Plus, RefreshCcw, Send, Trash2, Wand2 } from "lucide-react";
+import { onMenu } from "./Menu";
 import { api, type LibAsset, type Preset } from "../lib/api";
 import { applyToMany, copySettings, fetchRecipes, pasteSettings, resetMany } from "../lib/actions";
 import { GROUPS, type Group, type Recipe } from "../lib/engine/recipe";
@@ -23,6 +24,29 @@ export function PresetList({ onApply, currentRecipe }: { onApply: (p: Preset) =>
   const [groupsOpen, setGroupsOpen] = useState(false);
   const [name, setName] = useState("");
   const [groups, setGroups] = useState<Group[] | null>(null);
+  const [rename, setRename] = useState<{ p: Preset; name: string } | null>(null);
+  const reload = () => qc.invalidateQueries({ queryKey: ["presets"] });
+  const remove = async (p: Preset) => {
+    if (!confirm(`Preset „${p.name}“ löschen?`)) return;
+    await api(`/api/presets/${p.id}`, { method: "DELETE" });
+    await reload();
+  };
+  const update = async (p: Preset) => {
+    if (!currentRecipe) return;
+    const g = presetGroups(p);
+    const r = currentRecipe();
+    const rec: Recipe = {};
+    for (const x of g) (rec as Record<string, unknown>)[x] = (r as Record<string, unknown>)[x] ?? null;
+    await api(`/api/presets/${p.id}`, { method: "PUT", json: { recipe: { ...rec, _groups: g } } });
+    await reload();
+    toast(`Preset „${p.name}“ aktualisiert`, "success");
+  };
+  const saveName = async () => {
+    if (!rename?.name.trim()) return;
+    await api(`/api/presets/${rename.p.id}`, { method: "PUT", json: { name: rename.name.trim() } });
+    await reload();
+    setRename(null);
+  };
   const save = async () => {
     if (!currentRecipe || !groups) return;
     const r = currentRecipe();
@@ -38,6 +62,7 @@ export function PresetList({ onApply, currentRecipe }: { onApply: (p: Preset) =>
     <Section
       title="Presets"
       id="presets"
+      menu={() => [currentRecipe && { label: "Neues Preset aus aktuellem Foto …", icon: <Plus />, onClick: () => setGroupsOpen(true) }]}
       right={
         currentRecipe && (
           <button title="Neues Preset aus aktuellem Foto" onClick={() => setGroupsOpen(true)} className="text-subtle hover:text-fg">
@@ -49,24 +74,48 @@ export function PresetList({ onApply, currentRecipe }: { onApply: (p: Preset) =>
       {!presets?.length && <p className="text-[12px] text-subtle">Noch keine Presets. {currentRecipe ? "Mit + aus dem aktuellen Foto anlegen." : "Im Entwickeln-Modul mit + anlegen."}</p>}
       <div className="space-y-0.5">
         {presets?.map((p) => (
-          <div key={p.id} className="group flex items-center rounded-lg hover:bg-surface-2">
+          <div
+            key={p.id}
+            className="group flex items-center rounded-lg hover:bg-surface-2"
+            onContextMenu={onMenu(() => [
+              { heading: p.name },
+              { label: "Anwenden", icon: <Wand2 />, onClick: () => onApply(p) },
+              currentRecipe && { label: "Mit aktuellem Foto aktualisieren", icon: <RefreshCcw />, onClick: () => update(p) },
+              { label: "Umbenennen …", icon: <Pencil />, onClick: () => setRename({ p, name: p.name }) },
+              "-",
+              { label: "Löschen", icon: <Trash2 />, danger: true, onClick: () => remove(p) },
+            ])}
+          >
             <button className="flex-1 truncate px-2 py-1.5 text-left text-[12.5px]" onClick={() => onApply(p)} title="Anwenden">
               {p.name}
             </button>
             <button
               className="px-2 text-subtle opacity-0 group-hover:opacity-100 hover:text-danger"
               title="Löschen"
-              onClick={async () => {
-                if (!confirm(`Preset „${p.name}“ löschen?`)) return;
-                await api(`/api/presets/${p.id}`, { method: "DELETE" });
-                await qc.invalidateQueries({ queryKey: ["presets"] });
-              }}
+              onClick={() => void remove(p)}
             >
               <Trash2 className="size-3.5" />
             </button>
           </div>
         ))}
       </div>
+      <Modal
+        open={!!rename}
+        onClose={() => setRename(null)}
+        title="Preset umbenennen"
+        footer={
+          <Button variant="primary" disabled={!rename?.name.trim()} onClick={() => void saveName()}>
+            Speichern
+          </Button>
+        }
+      >
+        <Input
+          autoFocus
+          value={rename?.name ?? ""}
+          onChange={(e) => rename && setRename({ ...rename, name: e.target.value })}
+          onKeyDown={(e) => e.key === "Enter" && void saveName()}
+        />
+      </Modal>
       <GroupDialog
         open={groupsOpen}
         title="Preset: was soll es enthalten?"
