@@ -160,7 +160,7 @@ export function BulkSection({ getCurrentRecipe }: { getCurrentRecipe: () => Prom
   );
 }
 
-/** Copy/paste/sync/reset of develop settings for the selection (Lightroom's "Einstellungen übertragen"). */
+/** Copy/paste/sync/reset of develop settings for the selection ("Einstellungen übertragen"). */
 export function TransferSection({ getCurrentRecipe, bare, extra }: { getCurrentRecipe: () => Promise<Recipe | null>; bare?: boolean; extra?: React.ReactNode }) {
   const selection = useApp((s) => s.selection);
   const current = useApp((s) => s.current);

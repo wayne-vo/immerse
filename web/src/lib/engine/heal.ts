@@ -1,5 +1,5 @@
 /**
- * Spot removal (Lightroom's "Bereichsreparatur") on the linear source pixels, on the CPU.
+ * Spot removal ("Bereichsreparatur") on the linear source pixels, on the CPU.
  *  clone: copies a patch from the source position, soft edge.
  *  remove: fills the spot smoothly from the ring around it (inverse-distance interpolation, like a
  *         membrane) and adds only the fine texture of an automatically chosen source patch. The

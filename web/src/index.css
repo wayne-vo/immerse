@@ -1,11 +1,11 @@
 @import "tailwindcss";
 
 /* ---------------------------------------------------------------------------
-   Immerse uses the Intersphere design tokens (dark), laid out like Lightroom Classic:
+   Immerse uses the Intersphere design tokens (dark), in a classic desktop editor layout:
    panels left and right, a neutral canvas in the middle, filmstrip at the bottom.
    --------------------------------------------------------------------------- */
 :root {
-  /* Neutral greys like Lightroom: no tint anywhere near the photo, so colours can be judged. */
+  /* Neutral greys: no tint anywhere near the photo, so colours can be judged. */
   --bg: #111111;
   --bg-glow-1: transparent;
   --bg-glow-2: transparent;
@@ -20,7 +20,7 @@
   --fg: #ececec;
   --muted: #a6a6a6;
   --subtle: #727272;
-  /* Accent is light grey/white (Lightroom-like, colourless); dark text on it. */
+  /* Accent is light grey/white (colourless); dark text on it. */
   --accent: #e6e6e6;
   --accent-2: #ffffff;
   --accent-fg: #111111;
@@ -191,7 +191,7 @@ img {
   border-radius: 8px;
 }
 
-/* Slider in Lightroom style: thin track, small round knob, optional colour gradient on the track. */
+/* Slider: thin track, small round knob, optional colour gradient on the track. */
 input[type="range"].lr {
   -webkit-appearance: none;
   appearance: none;

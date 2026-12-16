@@ -102,7 +102,7 @@ export function Checkbox({ checked, onChange, label }: { checked: boolean; onCha
   );
 }
 
-/** Collapsible panel section with a Lightroom-style header. Right click: own entries + open/close sections. */
+/** Collapsible panel section with a compact header. Right click: own entries + open/close sections. */
 export function Section({
   title,
   children,
@@ -180,7 +180,7 @@ type SectionsEvent = { scope: Element; open: boolean; solo?: Element | null };
 
 /**
  * Slider row: label, value (editable), slider. Double-click (or double-tap) the label or the slider
- * resets to the default, like in Lightroom.
+ * resets to the default.
  */
 export function Slider({
   label,

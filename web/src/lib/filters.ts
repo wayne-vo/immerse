@@ -1,7 +1,7 @@
 import type { LibAsset } from "./api";
 import { sigDistance } from "./sharpness";
 
-/** Library filter bar, like the attribute/metadata filter in Lightroom. Persisted per browser. */
+/** Library filter bar, attribute/metadata filter. Persisted per browser. */
 export interface Filters {
   /** all | picked | unflagged | rejected | keep (everything except rejected) */
   flag: "all" | "picked" | "unflagged" | "rejected" | "keep";

@@ -95,7 +95,7 @@ const MODE_LABEL: Record<Spot["mode"], string> = { remove: "Entfernen", heal: "R
 export function Develop() {
   const layout = useLayout();
   const [panel, setPanel] = useState<Panel | null>(() => (layout !== "desktop" ? "edit" : null));
-  // iPhone: one edit category at a time (Lightroom mobile), its sliders can be folded away
+  // iPhone: one edit category at a time, its sliders can be folded away
   const [phoneCat, setPhoneCat] = useState<PhoneCat>(() => {
     const c = localStorage.getItem("immerse.phoneCat") as PhoneCat | null;
     return c && PHONE_CATS.some((x) => x[0] === c) ? c : "light";
@@ -1324,7 +1324,7 @@ export function Develop() {
     </>
   );
 
-  // ---- touch layouts (iPad / iPhone), modelled on Lightroom for mobile ----------------------
+  // ---- touch layouts (iPad / iPhone) ----------------------
   function touchLayout() {
     const phone = layout === "phone";
     const choose = (p: Panel) => {
@@ -1505,7 +1505,7 @@ export function Develop() {
     );
 
     if (phone) {
-      // Lightroom mobile: a fixed main bar; "Bearbeiten" adds a row of categories above it and
+      // Phone: a fixed main bar; "Bearbeiten" adds a row of categories above it and
       // shows the sliders of one category at a time (tap the active one again to fold them away).
       const tabs: [Panel, string, React.ReactNode][] = [
         ["edit", "Bearbeiten", <SlidersHorizontal key="e" className="size-[22px]" />],
@@ -1568,7 +1568,7 @@ export function Develop() {
       );
     }
 
-    // Tablet: photo left, panel + tool rail on the right, filmstrip below (Lightroom for iPad).
+    // Tablet: photo left, panel + tool rail on the right, filmstrip below.
     const rail: [Panel, string, React.ReactNode][] = [
       ["edit", "Bearbeiten", <SlidersHorizontal key="e" className="size-[22px]" />],
       ["presets", "Presets", <Layers key="p" className="size-[22px]" />],
@@ -1772,7 +1772,7 @@ function Filmstrip() {
   );
 }
 
-/** Collapsible group in the iPad edit panel (Licht, Farbe, Effekte, Details), like Lightroom for iPad. */
+/** Collapsible group in the iPad edit panel (Licht, Farbe, Effekte, Details). */
 function TouchGroup({ id, title, icon, children }: { id: string; title: string; icon: React.ReactNode; children: React.ReactNode }) {
   const key = `immerse.touchGroup.${id}`;
   const [open, setOpen] = useState(() => (localStorage.getItem(key) ?? (id === "light" ? "1" : "0")) === "1");

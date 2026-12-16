@@ -2,7 +2,7 @@
 
 # Immerse
 
-Selbst gehosteter RAW-Editor als Lightroom-Ersatz, der auf [Immich](https://immich.app) aufsetzt.
+Selbst gehosteter RAW-Editor, der auf [Immich](https://immich.app) aufsetzt.
 Fotos (vor allem RAW) werden nicht-destruktiv bearbeitet und beim Finalisieren als fertiges JPEG
 zurück nach Immich gelegt. Das RAW wandert danach in den Immich-Papierkorb.
 
@@ -20,10 +20,10 @@ zurück nach Immich gelegt. Das RAW wandert danach in den Immich-Papierkorb.
   HTTPS; hinter einem Reverse-Proxy werden Host und Schema aus `X-Forwarded-Host`/`X-Forwarded-Proto` bzw.
   `Host` genommen, optional fest per Umgebungsvariable `PUBLIC_URL`.
 - **Web-App**: lässt sich auf iPad/iPhone zum Home-Bildschirm hinzufügen (Statusleisten-Fix wie Intersphere)
-- **iPad und iPhone**: eigene Touch-Ansichten mit größerer Schrift und Reglern. iPad wie Lightroom fürs iPad
-  (Werkzeugleiste rechts: Bearbeiten, Presets, Freistellen, Reparieren, Verlauf; Filmstreifen; Gedrückthalten
-  zeigt das Original), iPhone mit Werkzeugleiste unten, Reglern im Blatt darüber und Wischen zum Blättern
-- **Entwickeln** (Lightroom-Layout): Weißabgleich, Belichtung, Kontrast, Lichter, Tiefen, Weiß, Schwarz,
+- **iPad und iPhone**: eigene Touch-Ansichten mit größerer Schrift und Reglern. iPad mit
+  Werkzeugleiste rechts (Bearbeiten, Presets, Freistellen, Reparieren, Verlauf), Filmstreifen und Gedrückthalten
+  für das Original; iPhone mit Werkzeugleiste unten, Reglern im Blatt darüber und Wischen zum Blättern
+- **Entwickeln** (Panels links und rechts, Filmstreifen unten): Weißabgleich, Belichtung, Kontrast, Lichter, Tiefen, Weiß, Schwarz,
   Struktur, Klarheit, Dunst entfernen, Dynamik, Sättigung, Gradationskurve (RGB + Kanäle), HSL für 8
   Farbbereiche, Schärfen, Rauschreduzierung, Objektivkorrektur, Vignette, Körnung, Freistellen/Drehen/Spiegeln/Ausrichten, Bereichsreparatur
   (Entfernen wie ein Retuschepinsel für Pickel und Flecken, Reparieren, Kopieren, optional KI: Objekt antippen

@@ -1,6 +1,6 @@
 /**
  * Culling: loupe (one photo, full screen, keys or swipes), compare (2–4 photos side by side with a shared
- * zoom), the rating controls and the global rating keys (P/X/U, 0–5) like Lightroom.
+ * zoom), the rating controls and the global rating keys (P/X/U, 0–5).
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, Columns2, Crosshair, Flag, FlagOff, Layers, Star, Undo2, X, ZoomIn, ZoomOut } from "lucide-react";
@@ -16,7 +16,7 @@ import { onMenu } from "./Menu";
 
 // ---- Controls -------------------------------------------------------------------------------
 
-/** Five stars; clicking the current rating again clears it (like Lightroom). */
+/** Five stars; clicking the current rating again clears it. */
 export function Stars({ value, onChange, size = "md" }: { value: number; onChange: (n: number) => void; size?: "sm" | "md" | "lg" }) {
   const s = size === "lg" ? "size-7" : size === "md" ? "size-5" : "size-3.5";
   return (

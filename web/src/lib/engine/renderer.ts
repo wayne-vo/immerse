@@ -53,7 +53,7 @@ void main() {
 }`;
 
 /**
- * Tone and colour, Lightroom style: exposure, highlights, shadows, contrast, texture and clarity work
+ * Tone and colour: exposure, highlights, shadows, contrast, texture and clarity work
  * on scene-referred linear data (values above 1 still hold detail) in stops (log2 luminance). Highlights
  * and shadows move an edge-aware local base layer, so local contrast survives; only then a filmic
  * roll-off maps the scene to the display (whites set its white point), keeping the hue.
@@ -589,7 +589,7 @@ export class Renderer {
     const norm = 0.2126 * mul[0] + 0.7152 * mul[1] + 0.0722 * mul[2];
     gl.uniform3f(P.u("wbMul"), mul[0] / norm, mul[1] / norm, mul[2] / norm);
     gl.uniform1i(P.u("neutral"), before ? 1 : 0);
-    // RAW: base curve and a baseline exposure (like Lightroom's camera profiles), so an untouched RAW
+    // RAW: base curve and a baseline exposure (like a camera profile), so an untouched RAW
     // looks roughly like the camera JPEG instead of flat and dark linear data.
     // The LibRaw development puts the sensor's white at ~0.5–0.8; the white point leaves ~1.3 stops of
     // highlight headroom above 1.0 that highlights/whites can pull back.

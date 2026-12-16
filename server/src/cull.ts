@@ -1,5 +1,5 @@
 /**
- * Culling like Lightroom: pick/reject flags (kept in Immerse), star ratings (written to Immich),
+ * Culling: pick/reject flags (kept in Immerse), star ratings (written to Immich),
  * focus scores measured by the browser, and moving rejected photos to the Immich trash.
  */
 import type { Hono } from "hono";

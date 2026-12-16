@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 
 export type Hist = { r: Uint32Array; g: Uint32Array; b: Uint32Array; max: number } | null;
 
-/** RGB histogram like Lightroom: additive colour overlap, grey where all channels meet. */
+/** RGB histogram: additive colour overlap, grey where all channels meet. */
 export function Histogram({ hist, info }: { hist: Hist; info?: React.ReactNode }) {
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {

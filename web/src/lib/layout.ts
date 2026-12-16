@@ -2,8 +2,8 @@ import { useSyncExternalStore } from "react";
 
 /**
  * Which layout fits the screen:
- *  - desktop: mouse and enough room → Lightroom Classic layout (panels left and right, filmstrip)
- *  - tablet:  touch (iPad) or a narrow window → Lightroom-for-iPad layout (tool rail on the right)
+ *  - desktop: mouse and enough room → classic desktop layout (panels left and right, filmstrip)
+ *  - tablet:  touch (iPad) or a narrow window → tablet layout (tool rail on the right)
  *  - phone:   small screen (iPhone) → image on top, tools at the bottom
  */
 export type Layout = "desktop" | "tablet" | "phone";

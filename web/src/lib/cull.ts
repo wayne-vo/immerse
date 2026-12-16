@@ -1,5 +1,5 @@
 /**
- * Culling actions like Lightroom: star ratings (0–5, stored in Immich), pick/reject flags (Immerse),
+ * Culling actions: star ratings (0–5, stored in Immich), pick/reject flags (Immerse),
  * auto-advance, series and the Immich trash for rejected photos.
  */
 import { api, type LibAsset } from "./api";

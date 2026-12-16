@@ -55,7 +55,7 @@ function Shell() {
     if (status.data && !status.data.configured) setState({ settingsOpen: true });
   }, [status.data]);
 
-  // Global module shortcuts like Lightroom: G = grid (library), D = develop.
+  // Global module shortcuts: G = grid (library), D = develop.
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
       if ((e.target as HTMLElement)?.closest("input, textarea, [contenteditable]")) return;
@@ -85,7 +85,7 @@ function Shell() {
     };
   }, []);
 
-  // Touch layouts: Develop brings its own top bar (like Lightroom for iPad), so the app bar steps aside.
+  // Touch layouts: Develop brings its own top bar, so the app bar steps aside.
   const bar = layout === "desktop" || module === "library";
   const phone = layout === "phone";
   return (
