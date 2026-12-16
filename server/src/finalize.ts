@@ -3,7 +3,7 @@
  * The server then works through a queue, one photo at a time:
  *   1. copy the metadata of the original into the JPEG (exiftool), orientation reset (already applied)
  *   2. upload the JPEG to Immich as a new asset (Immich v3 cannot replace the file of an asset)
- *   3. add it to the same albums, copy favourite, rating and description
+ *   3. add it to the same albums, copy tags (folders), favourite, rating and description
  *   4. move the original to the Immich trash (not deleted for good – that happens when the trash is emptied)
  */
 import fsp from "node:fs/promises";
@@ -14,6 +14,7 @@ import { TMP_DIR } from "./config.js";
 import { currentUser, runAs, uid, type User } from "./context.js";
 import { db, getSettings } from "./db.js";
 import { forget, originalFile } from "./develop.js";
+import { tagAssets } from "./folders.js";
 import { immichFetch, immichJson, type ImmichAlbum, type ImmichAsset } from "./immich.js";
 
 const exec = promisify(execFile);
@@ -145,11 +146,13 @@ async function finalizeOne(job: Job) {
   const created = (await up.json()) as { id: string; status: string };
   job.newAssetId = created.id;
 
-  job.step = "Übernehme Alben und Favorit";
+  job.step = "Übernehme Alben, Ordner und Favorit";
   const albums = await immichJson<ImmichAlbum[]>(`/albums?assetId=${asset.id}`);
   for (const a of albums) {
     await immichJson(`/albums/${a.id}/assets`, { method: "PUT", json: { ids: [created.id] } });
   }
+  // Tags = folders (Immerse and other apps sort by them), so the JPEG stays where the original was.
+  for (const t of asset.tags ?? []) await tagAssets(t.id, [created.id]);
   const upd: Record<string, unknown> = { ids: [created.id] };
   if (asset.isFavorite) upd.isFavorite = true;
   if (typeof rating === "number" && rating > 0) upd.rating = rating;

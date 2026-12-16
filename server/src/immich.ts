@@ -101,6 +101,8 @@ export interface ImmichAsset {
   width?: number | null;
   height?: number | null;
   thumbhash?: string | null;
+  /** Only in single-asset responses. Nested tags (path in `value`) are Immerse's folders. */
+  tags?: { id: string; name: string; value: string }[];
   exifInfo?: {
     description?: string | null;
     rating?: number | null;

@@ -141,6 +141,7 @@ export type Scope =
   | { kind: "all" }
   | { kind: "month"; month: string }
   | { kind: "album"; id: string; name: string }
+  | { kind: "folder"; id: string; name: string }
   | { kind: "edited" }
   | { kind: "favorites" }
   | { kind: "trash" };
@@ -158,16 +159,19 @@ export function saveRecipe(id: string, recipe: Recipe | null, fileName?: string)
   return api(`/api/recipes/${id}`, { method: "PUT", json: { recipe, fileName } });
 }
 
+/** A folder is an Immich tag; sub-folders are nested tags ("Urlaub/2019"). */
 export interface Folder {
-  id: number;
-  parentId: number | null;
+  id: string;
+  parentId: string | null;
   name: string;
+  /** Full tag path, e.g. "Urlaub/2019/Rom". */
+  path: string;
 }
 
 export interface FolderData {
   folders: Folder[];
   /** albumId → folderId */
-  albums: Record<string, number>;
+  albums: Record<string, string>;
 }
 
 export interface ImportResult {

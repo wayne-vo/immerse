@@ -195,6 +195,17 @@ const migrations: (string | (() => void))[] = [
 
   // v6: small picture signature (16×16 gray, measured with the focus score) to split series by content.
   `ALTER TABLE asset_marks ADD COLUMN sig TEXT;`,
+
+  // v7: folders are Immich tags now (shared with other apps on the same Immich). Which album sits in which
+  // folder stays here (Immich cannot tag an album); the path helps to find a folder again after it was rebuilt.
+  // The v3 tables are converted per user on first use (folders.ts) and then left empty.
+  `CREATE TABLE album_tags (
+     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+     album_id TEXT NOT NULL,
+     tag_id TEXT NOT NULL,
+     tag_path TEXT NOT NULL,
+     PRIMARY KEY (user_id, album_id)
+   );`,
 ];
 
 const version = (db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version;
