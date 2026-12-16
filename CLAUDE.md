@@ -42,6 +42,9 @@
   (verschmiert, 37 s), MI-GAN (Artefakte). Lange Objekte in Zellen
   (`CELL` 512 px, Eingabe ≤ `TILE_MAX` 1024), bereits gefüllte Zellen dienen als Kontext. Kontext = 2 × Dicke.
   SAM-Masken werden geglättet und um ~2 SAM-Pixel erweitert. Patches alpha-gewichtet einsetzen (heal.ts).
+  Weiche Kante (Regler „Weiche Kante“ auch bei KI, `feather` 0–1, Standard 0,5): die KI füllt eine um `band`
+  breitere Fläche, die Patch-Alpha steigt vom Rand dieser Fläche über `ramp` Pixel weich an (Objekt + SAM-Spielraum
+  immer voll ersetzt). Wird beim Entfernen in den Patch eingebacken, nachträglich nicht änderbar.
 - Externe KI (`server/src/external.ts`): bevorzugt fal.ai (Entfernen: `fal-ai/flux-pro/v1/erase`, ≤ 4 MP, ~3–4 Cent; mit Wunsch-Text `fal-ai/flux-pro/v1/fill` – Fill malt sonst Objekte hinein; synchron, Bild + Maske als
   Data-URI, Maske weiß = füllen, Fill 0,05 $ je angefangenem MP, ≤ 2 MP, Größen in 16er-Schritten; Guthaben
   `GET api.fal.ai/v1/account/billing?expand=credits`, Schlüssel `user_settings.falKey`). Alternativ ElevenLabs-Bild-API (`POST /v1/flows/image`, `gpt-image-2`, Bild +
