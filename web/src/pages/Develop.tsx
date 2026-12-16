@@ -80,12 +80,26 @@ const ASPECTS: [string, number][] = [
 ];
 
 type Panel = "edit" | "presets" | "crop" | "heal" | "history" | "more" | "light" | "color" | "effects" | "detail" | "lens";
+type PhoneCat = "light" | "color" | "effects" | "detail" | "lens";
+const PHONE_CATS: [PhoneCat, string][] = [
+  ["light", "Licht"],
+  ["color", "Farbe"],
+  ["effects", "Effekte"],
+  ["detail", "Details"],
+  ["lens", "Optik"],
+];
 
 const MODE_LABEL: Record<Spot["mode"], string> = { remove: "Entfernen", heal: "Reparieren", clone: "Kopieren", ai: "KI" };
 
 export function Develop() {
   const layout = useLayout();
-  const [panel, setPanel] = useState<Panel | null>(() => (layout === "tablet" ? "edit" : null));
+  const [panel, setPanel] = useState<Panel | null>(() => (layout !== "desktop" ? "edit" : null));
+  // iPhone: one edit category at a time (Lightroom mobile), its sliders can be folded away
+  const [phoneCat, setPhoneCat] = useState<PhoneCat>(() => {
+    const c = localStorage.getItem("immerse.phoneCat") as PhoneCat | null;
+    return c && PHONE_CATS.some((x) => x[0] === c) ? c : "light";
+  });
+  const [phoneSheet, setPhoneSheet] = useState(false);
   const [film, setFilm] = useState(() => localStorage.getItem("immerse.touchFilm") !== "0");
   const id = useApp((s) => s.current);
   const assets = useApp((s) => s.assets);
@@ -156,7 +170,7 @@ export function Develop() {
 
   // Crop/heal finished via their own "Fertig" button: back to the edit panel.
   useEffect(() => {
-    if (tool === "none") setPanel((p) => (p === "crop" || p === "heal" ? (layout === "tablet" ? "edit" : null) : p));
+    if (tool === "none") setPanel((p) => (p === "crop" || p === "heal" ? (layout !== "desktop" ? "edit" : null) : p));
   }, [tool, layout]);
 
   const { data: info } = useQuery({ queryKey: ["info", id], queryFn: () => api<AssetInfo>(`/api/assets/${id}/info`), enabled: !!id });
@@ -1006,7 +1020,7 @@ export function Develop() {
   const lastPointer = useRef("mouse");
   const pickTool = (t: Tool) => {
     setTool(t);
-    if (layout !== "desktop") setPanel(t === "crop" || t === "heal" ? t : layout === "tablet" ? "edit" : null);
+    if (layout !== "desktop") setPanel(t === "crop" || t === "heal" ? t : "edit");
   };
   const viewMenu = (): MenuEntry[] | null => {
     // touch: press and hold shows the original, no menu
@@ -1440,37 +1454,62 @@ export function Develop() {
     );
 
     if (phone) {
-      const tabs: [Panel | "auto", string, React.ReactNode][] = [
-        ["presets", "Presets", <Layers key="p" className="size-5" />],
-        ["auto", "Auto", <Wand2 key="a" className="size-5" />],
-        ["light", "Licht", <Sun key="l" className="size-5" />],
-        ["color", "Farbe", <Thermometer key="c" className="size-5" />],
-        ["effects", "Effekte", <Aperture key="e" className="size-5" />],
-        ["detail", "Details", <Triangle key="d" className="size-5" />],
-        ["lens", "Optik", <Focus key="o" className="size-5" />],
-        ["crop", "Freistellen", <Crop key="cr" className="size-5" />],
-        ["heal", "Reparieren", <Bandage key="h" className="size-5" />],
-        ["history", "Verlauf", <History key="hi" className="size-5" />],
-        ["more", "Finalisieren", <Send key="m" className="size-5" />],
+      // Lightroom mobile: a fixed main bar; "Bearbeiten" adds a row of categories above it and
+      // shows the sliders of one category at a time (tap the active one again to fold them away).
+      const tabs: [Panel, string, React.ReactNode][] = [
+        ["edit", "Bearbeiten", <SlidersHorizontal key="e" className="size-[22px]" />],
+        ["presets", "Presets", <Layers key="p" className="size-[22px]" />],
+        ["crop", "Freistellen", <Crop key="c" className="size-[22px]" />],
+        ["heal", "Reparieren", <Bandage key="h" className="size-[22px]" />],
+        ["history", "Verlauf", <History key="hi" className="size-[22px]" />],
+        ["more", "Finalisieren", <Send key="m" className="size-[22px]" />],
       ];
+      const pickCat = (c: PhoneCat) => {
+        if (c === phoneCat) return setPhoneSheet(!phoneSheet);
+        localStorage.setItem("immerse.phoneCat", c);
+        setPhoneCat(c);
+        setPhoneSheet(true);
+      };
+      const chip = "flex h-9 shrink-0 items-center gap-1 rounded-full px-[11px] text-[14px] font-medium transition";
       return (
         <div className="flex h-full flex-col bg-canvas">
           {topBar}
           <div className="relative flex min-h-0 flex-1 flex-col">{viewArea}</div>
-          {panel && <div className="scroll-thin max-h-[44vh] shrink-0 overflow-y-auto border-t border-line bg-surface pt-1">{body(panel)}</div>}
-          <nav className="no-scrollbar flex h-[68px] shrink-0 items-stretch gap-0.5 overflow-x-auto border-t border-line bg-bg px-1">
+          {panel === "edit" ? (
+            <div className="shrink-0 border-t border-line bg-surface">
+              {phoneSheet && <div className="scroll-thin max-h-[38vh] overflow-y-auto pt-1">{body(phoneCat)}</div>}
+              <div className={cn("no-scrollbar flex items-center justify-between overflow-x-auto px-1.5 py-2", phoneSheet && "border-t border-line")}>
+                <button onClick={auto} className={cn(chip, "text-muted active:bg-surface-2")}>
+                  <Wand2 className="size-4" />
+                  Auto
+                </button>
+                <div className="h-5 w-px shrink-0 bg-line" />
+                {PHONE_CATS.map(([c, label]) => (
+                  <button
+                    key={c}
+                    onClick={() => pickCat(c)}
+                    className={cn(chip, c === phoneCat && phoneSheet ? "bg-accent-soft text-fg" : c === phoneCat ? "text-fg" : "text-subtle active:bg-surface-2")}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : (
+            panel && <div className="scroll-thin max-h-[44vh] shrink-0 overflow-y-auto border-t border-line bg-surface pt-1">{body(panel)}</div>
+          )}
+          <nav className="flex h-[64px] shrink-0 items-stretch border-t border-line bg-bg px-0.5">
             {tabs.map(([id, label, icon]) => (
               <button
                 key={id}
-                onClick={() => (id === "auto" ? auto() : choose(id))}
+                onClick={() => choose(id)}
                 className={cn(
-                  "flex min-w-[64px] flex-col items-center justify-center gap-1 rounded-lg px-1 text-[11px] font-medium",
+                  "flex min-w-0 flex-1 flex-col items-center justify-center gap-1 text-[10.5px] font-medium tracking-tight max-[380px]:text-[10px]",
                   panel === id ? "text-fg" : "text-subtle",
                 )}
               >
                 {icon}
-                {label}
-                <span className={cn("h-0.5 w-5 rounded-full", panel === id ? "bg-fg" : "bg-transparent")} />
+                <span className="max-w-full truncate">{label}</span>
               </button>
             ))}
           </nav>
