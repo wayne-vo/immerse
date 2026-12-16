@@ -39,7 +39,7 @@ import {
   Users,
 } from "lucide-react";
 import { MaskOverlay, type BrushOpts } from "../components/develop/MaskOverlay";
-import { MaskPanel, KIND_LABEL, KIND_SHORT, type MaskKind, type MaskOp, type PeoplePick } from "../components/develop/MaskPanel";
+import { MaskPanel, KIND_LABEL, KIND_SHORT, type MaskKind, type MaskOp, type MaskView, type PeoplePick } from "../components/develop/MaskPanel";
 import { activeMasks, maskLayer, maskSize, type MaskRasters } from "../lib/engine/mask";
 import { findMasks, loadMaskRasters, storeMask, union, type FoundMask } from "../lib/masks";
 import { onMenu, type MenuEntry } from "../components/Menu";
@@ -177,7 +177,12 @@ export function Develop() {
   // ---- masks ----
   const [selMask, setSelMask] = useState<string | null>(null);
   const [selComp, setSelComp] = useState(0);
-  const [maskShow, setMaskShow] = useState(() => localStorage.getItem("immerse.maskShow") !== "0");
+  // red overlay: "auto" shows it while the selection is edited and hides it as soon as a slider moves
+  const [maskView, setMaskView] = useState<MaskView>(() => (localStorage.getItem("immerse.maskView") as MaskView) || "auto");
+  const [maskFlash, setMaskFlash] = useState(true);
+  const [maskSliding, setMaskSliding] = useState(false);
+  const [maskPeek, setMaskPeek] = useState<string | null>(null);
+  const maskShow = !maskSliding && (maskView === "always" || (maskView === "auto" && maskFlash));
   const [mBrush, setMBrush] = useState<BrushOpts>({ r: 0.04, feather: 0.6, flow: 1, erase: false });
   const rastersRef = useRef<MaskRasters>(new Map());
   const [rasterV, setRasterV] = useState(0);
@@ -402,7 +407,11 @@ export function Develop() {
       return { strokes: [], clicks: [], sam: null, url: null };
     });
   useEffect(clearAi, [id, tool]);
-  useEffect(() => setPeople(null), [tool]);
+  useEffect(() => {
+    setPeople(null);
+    setMaskPeek(null);
+    setMaskFlash(true);
+  }, [tool]);
 
   // ---- render ---------------------------------------------------------------------------
   const dpr = window.devicePixelRatio || 1;
@@ -543,7 +552,8 @@ export function Develop() {
             data: () => maskLayer(m, mw, mh, ras),
           })),
         );
-        const shown = tool === "mask" && maskShow && selMask ? ms.findIndex((m) => m.id === selMask) : -1;
+        const showId = maskPeek ?? (maskShow ? selMask : null);
+        const shown = tool === "mask" && showId ? ms.findIndex((m) => m.id === showId) : -1;
         ren.render(r, {
           width: bw,
           height: bh,
@@ -559,7 +569,7 @@ export function Develop() {
       histTimer.current = window.setTimeout(() => setHist(ren.histogram()), 120);
     });
     return () => cancelAnimationFrame(raf);
-  }, [r, before, frame, css?.w, css?.h, src, spotsKey, info, dpr, out, renderZ, lensProfile, rasterV, tool, maskShow, selMask]);
+  }, [r, before, frame, css?.w, css?.h, src, spotsKey, info, dpr, out, renderZ, lensProfile, rasterV, tool, maskShow, selMask, maskPeek]);
 
   // thumbnail after edits (not in crop mode / before view)
   const lastSaved = useRef("");
@@ -889,6 +899,7 @@ export function Develop() {
   /** adds a part: as a new mask or to the selected one */
   const putComp = (c: MaskComp, op: MaskOp, into = selMask) => {
     const cur = rRef.current;
+    setMaskFlash(true);
     const target = op === "new" ? null : cur.masks.find((m) => m.id === into);
     if (!target) {
       if (activeMasks(cur).length >= MAX_MASKS) return toast(`Höchstens ${MAX_MASKS} Masken je Foto`, "error");
@@ -1045,19 +1056,27 @@ export function Develop() {
       onSelect={(m) => {
         setSelMask(m);
         setSelComp(0);
+        setMaskFlash(true);
       }}
       selComp={selComp}
-      onSelectComp={setSelComp}
+      onSelectComp={(i) => {
+        setSelComp(i);
+        setMaskFlash(true);
+      }}
       kinds={maskKinds}
       onAdd={(k, op) => void addMask(k, op)}
       busy={aiBusy}
       brush={mBrush}
       setBrush={setMBrush}
-      show={maskShow}
-      setShow={(v) => {
-        localStorage.setItem("immerse.maskShow", v ? "1" : "0");
-        setMaskShow(v);
+      view={maskView}
+      setView={(v) => {
+        localStorage.setItem("immerse.maskView", v);
+        setMaskView(v);
+        setMaskFlash(true);
       }}
+      onSliding={setMaskSliding}
+      onAdjust={() => setMaskFlash(false)}
+      onPeek={setMaskPeek}
       people={peoplePick}
       extSwitch={maskSwitch}
     />
@@ -1515,9 +1534,15 @@ export function Develop() {
               blocked={(t) => multiAt.current >= t}
               people={people ? people.found.map((f, i) => ({ box: f.box, selected: people.selected[i] })) : null}
               onPerson={(i) => peoplePick?.toggle(i)}
-              onChange={(c) => setR(withComp(c))}
+              onChange={(c) => {
+                setMaskFlash(true);
+                setR(withComp(c));
+              }}
               onCommit={(label, c) => commit(label, withComp(c))}
-              onStroke={(st) => curComp && commit(st.erase ? "Radiert" : "Gemalt", withComp({ ...curComp, strokes: [...(curComp.strokes ?? []), st] }))}
+              onStroke={(st) => {
+                setMaskFlash(true);
+                if (curComp) commit(st.erase ? "Radiert" : "Gemalt", withComp({ ...curComp, strokes: [...(curComp.strokes ?? []), st] }));
+              }}
             />
           )}
           {tool === "heal" && !people && brush.mode === "ai" && src && renRef.current && out && (
