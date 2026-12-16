@@ -15,16 +15,47 @@
  * Every radius is relative to the image size, so the preview (smaller proxy) and the full-size export
  * look the same.
  */
-import { curveLut } from "./curve";
+import { curveLut, sampleCurve } from "./curve";
 import { outputSize, outputToSource, type Affine } from "./geo";
 import { lensParams, makeMapper, type LensParams, type LensProfile } from "./lens";
 import { HSL_BANDS, type Full } from "./recipe";
 import type { Source } from "./source";
 
-/** RAW look: baseline exposure (stops), white point of the roll-off (scene-linear) and base S-curve. */
+/** RAW look: baseline exposure (stops) and the base tone curve, scene stops relative to middle grey →
+ *  display value (sRGB-encoded). Fitted to the tone response of camera JPEGs (measured on real RAW +
+ *  JPEG pairs), with a softer shoulder that keeps ~1.5 stops above the camera's clipping point. */
 const RAW_BASELINE_EV = 1.5;
-const RAW_WHITE = 2.5;
-const RAW_BASE_CURVE = 0.32;
+const BASE_MIN = -10;
+const BASE_MAX = 5;
+const RAW_BASE: [number, number][] = [
+  [-10, 0],
+  [-7, 0.004],
+  [-6, 0.012],
+  [-5, 0.03],
+  [-4, 0.062],
+  [-3, 0.125],
+  [-2, 0.225],
+  [-1, 0.39],
+  [0, 0.575],
+  [1, 0.76],
+  [2, 0.885],
+  [3, 0.955],
+  [3.8, 0.99],
+  [4.5, 1],
+  [5, 1],
+];
+/** Share of a per-channel curve in the RAW look (a little extra colour in the midtones, like film). */
+const RAW_PER_CHANNEL = 0.25;
+/** Colour noise reduction every RAW gets (combined with the slider), like a camera does. */
+const RAW_COLOR_NR = 0.25;
+
+function baseLut(n = 256): Float32Array {
+  const pts = RAW_BASE.map(([x, y]) => [(x - BASE_MIN) / (BASE_MAX - BASE_MIN), y] as [number, number]);
+  const v = sampleCurve(pts, n);
+  const out = new Float32Array(n * 4);
+  for (let i = 0; i < n; i++) out[i * 4] = v[i];
+  return out;
+}
 
 const VS = `#version 300 es
 in vec2 p;
@@ -66,10 +97,12 @@ uniform sampler2D blurT;   // ~1/4  (texture, base layer)
 uniform sampler2D blurC;   // ~1/16 (clarity, base layer)
 uniform sampler2D blurD;   // ~1/32 (dehaze)
 uniform sampler2D lut;
+uniform sampler2D baseLut; // RAW base tone curve: stops around middle grey → display value
+uniform bool rawLook;
 uniform bool neutral;      // "before": no adjustments
 uniform vec3 wbMul;
-uniform float uBaseGain, uWhitePt;
-uniform float uExp, uCon, uHigh, uShad, uWhite, uBlack, uTex, uClar, uDehaze, uVib, uSat, uBase;
+uniform float uBaseGain;
+uniform float uExp, uCon, uHigh, uShad, uWhite, uBlack, uTex, uClar, uDehaze, uVib, uSat;
 uniform float hueC[8], hueW[8], hHue[8], hSat[8], hLum[8];
 uniform bool vigOn;        // lens vignetting correction
 uniform vec3 vigK;
@@ -78,6 +111,7 @@ uniform vec2 srcPx;
 out vec4 o;
 
 const vec3 LW = vec3(0.2126, 0.7152, 0.0722);
+const float RAW_PC = ${RAW_PER_CHANNEL.toFixed(2)};
 const float MG = -2.4739;  // log2(0.18), middle grey
 float luma(vec3 c) { return dot(c, LW); }
 
@@ -85,26 +119,21 @@ float enc(float x) { x = max(x, 0.0); return x <= 0.0031308 ? 12.92 * x : 1.055 
 vec3 enc3(vec3 c) { return vec3(enc(c.r), enc(c.g), enc(c.b)); }
 
 // smooth max(t, 0)
-float smax0(float t) { return 0.5 * (t + sqrt(t * t + 0.25)); }
+float smax0(float t) { return 0.5 * (t + sqrt(t * t + 0.04)); }
+float dec(float x) { return x <= 0.04045 ? x / 12.92 : pow((x + 0.055) / 1.055, 2.4); }
 
-// Filmic roll-off of scene-linear luminance: identity below the knee, smooth (C1) shoulder that reaches 1
-// exactly at the white point W (W = 1 and no exposure change leaves an 8-bit image untouched).
-float tone(float x, float W) {
-  float k = min(0.5, W * 0.6);
-  if (x <= k) return x;
-  float t = (x - k) / (1.0 - k);
-  float w = (W - k) / (1.0 - k);
-  return min(k + (1.0 - k) * t * (1.0 + t / (w * w)) / (1.0 + t), 1.0);
-}
-
-// S-curve around the middle, used for the RAW base curve.
-float scurve(float x, float k) {
-  x = clamp(x, 0.0, 1.0);
-  if (k >= 0.0) {
-    float s = x * x * (3.0 - 2.0 * x);
-    return mix(x, s, k);
+// Scene-linear luminance → display-linear. RAW: the base tone curve (log domain); 8-bit images: identity
+// up to 1 (an untouched JPEG stays exactly as it is), soft shoulder above for exposure pushes.
+float toneMap(float x) {
+  if (rawLook) {
+    float r = (log2(max(x, 1.0e-8)) - MG - ${BASE_MIN.toFixed(1)}) / ${(BASE_MAX - BASE_MIN).toFixed(1)};
+    if (r >= 1.0) return 1.0;
+    return dec(texture(baseLut, vec2(clamp(r, 0.0, 1.0) * 1023.0 / 1024.0 + 0.5 / 1024.0, 0.5)).r);
   }
-  return mix(x, 0.5 + (x - 0.5) * 0.55, -k);
+  const float k = 0.75, W = 2.0;
+  if (x <= k) return x;
+  float t = (x - k) / (1.0 - k), w = (W - k) / (1.0 - k);
+  return min(k + (1.0 - k) * t * (1.0 + t / (w * w)) / (1.0 + t), 1.0);
 }
 
 vec3 rgb2hsv(vec3 c) {
@@ -128,7 +157,7 @@ vec3 curveLookup(vec3 p) {
 }
 
 void main() {
-  vec3 c = max(texture(src, uv).rgb, 0.0) * uBaseGain;
+  vec3 c = texture(src, uv).rgb * uBaseGain;   // wide-gamut RAW data may be negative
   float gain = neutral ? 1.0 : exp2(uExp);
   vec3 wb = neutral ? vec3(1.0) : wbMul;
   // lens vignetting: brighten towards the corners (r = 1 at the corner); smooth, so it also applies
@@ -151,7 +180,6 @@ void main() {
   float Y = max(luma(c), 1.0e-6);
   float e = log2(Y);
   float e2 = e;
-  float W = uWhitePt;
   if (!neutral) {
     // edge-aware base layer: across strong edges it falls back to the pixel itself (no halos)
     float gT = exp(-0.5 * (eT - e) * (eT - e));
@@ -159,34 +187,46 @@ void main() {
     float b = mix(e, eT, gT) * 0.35 + mix(e, eC, gC) * 0.65;
     // highlights: compress (−) or stretch (+) the tones above middle grey, shadows: lift (+) or
     // deepen (−) the tones below it – measured on the base layer, the detail on top is kept
-    float d = uHigh * (uHigh < 0.0 ? 0.7 : 0.35) * smax0(b - (MG + 0.3));
-    d += uShad * (uShad > 0.0 ? 0.65 : 0.35) * smax0((MG - 0.5) - b);
+    // (upper and lower half of the display range). Shadows taper off towards black, so blacks stay black.
+    float th = b - MG;
+    float d = uHigh * (uHigh < 0.0 ? 0.5 : 0.32) * smax0(th);
+    float ts = (MG - 0.5) - b;
+    float tx = max(ts - 2.0, 0.0) / 3.0;
+    d += uShad * (uShad > 0.0 ? 0.55 : 0.35) * smax0(ts) / (1.0 + tx * tx);
     e2 += d;
-    // contrast in stops around middle grey (the roll-off below keeps the ends soft)
-    e2 = MG + (e2 - MG) * (1.0 + uCon * (uCon > 0.0 ? 0.35 : 0.3));
+    // contrast in stops around middle grey; the ends (deep shadows, brightest highlights) stay put
+    float dm = e2 - MG;
+    e2 += uCon * (uCon > 0.0 ? 0.45 : 0.35) * dm * exp(-dm * dm / 16.0);
     // texture (fine) and clarity (coarse) local contrast, strongest in the midtones
     float mid = exp(-0.5 * pow((e2 - MG) / 2.2, 2.0));
     e2 += clamp(e - eT, -1.0, 1.0) * uTex * 0.9 * mid;
     e2 += clamp(e - eC, -1.5, 1.5) * uClar * 0.75 * mid;
-    // whites move the white point of the roll-off
-    W *= exp2(-uWhite * 1.3);
+    // whites: push the upper tones towards white (+) or pull them back (−), the dark end stays
+    e2 += uWhite * 1.1 * smoothstep(MG - 0.5, MG + 3.5, e2);
   }
   c *= exp2(e2 - e);
 
-  // roll-off to the display, keeping the hue; then desaturate just enough to fit the gamut
+  // tone map on luminance (keeps the hue), then compress the chroma smoothly into the display gamut:
+  // q = how far towards the gamut edge a colour is (1 = on it); from 0.8 on it is rolled off, so
+  // saturated gradients keep their shading instead of clipping flat
   float Yc = max(luma(c), 1.0e-6);
-  float Yt = tone(Yc, W);
+  float Yt = toneMap(Yc);
+  vec3 pc = rawLook ? vec3(toneMap(c.r), toneMap(c.g), toneMap(c.b)) : vec3(0.0);
   c *= Yt / Yc;
   float mx = max(c.r, max(c.g, c.b));
-  if (mx > 1.0) c = Yt + (c - Yt) * clamp((1.0 - Yt) / max(mx - Yt, 1.0e-5), 0.0, 1.0);
-  vec3 p = enc3(c);
-  float pd = enc(tone(ld, W));
-
-  // RAW base curve (a camera-like look instead of flat linear data)
-  if (uBase > 0.0) {
-    p = vec3(scurve(p.r, uBase), scurve(p.g, uBase), scurve(p.b, uBase));
-    pd = scurve(pd, uBase);
+  float mn = min(c.r, min(c.g, c.b));
+  float q = max(mx > Yt ? (mx - Yt) / max(1.0 - Yt, 1.0e-5) : 0.0, mn < Yt ? (Yt - mn) / max(Yt, 1.0e-6) : 0.0);
+  const float QK = 0.8;
+  if (q > QK) c = Yt + (c - Yt) * (QK + (1.0 - QK) * tanh((q - QK) / (1.0 - QK))) / q;
+  if (rawLook) c = mix(c, pc, RAW_PC);
+  vec3 p = enc3(clamp(c, 0.0, 1.0));
+  float pd = enc(toneMap(ld));
+  // RAW look: a little more colour in the midtones, less in the deep shadows (sensor colour noise)
+  if (rawLook) {
+    float lpd = luma(p);
+    p = mix(vec3(lpd), p, mix(0.7, 1.15, smoothstep(0.04, 0.25, lpd)));
   }
+
   if (neutral) {
     o = vec4(clamp(p, 0.0, 1.0), 1.0);
     return;
@@ -204,7 +244,7 @@ void main() {
   }
 
   // blacks: move the black point (− crushes, + lifts)
-  float bl = -uBlack * 0.1;
+  float bl = -uBlack * (uBlack < 0.0 ? 0.07 : 0.1);
   p = max((p - bl) / (1.0 - bl), 0.0);
 
   // tone curve
@@ -415,6 +455,7 @@ export class Renderer {
   private pOut: Prog;
   private srcTex: WebGLTexture | null = null;
   private lutTex: WebGLTexture;
+  private baseTex: WebGLTexture;
   private pyramid: Target[] = [];
   private color: Target | null = null;
   private src: Source | null = null;
@@ -439,6 +480,7 @@ export class Renderer {
     this.pColor = compile(gl, VS, FS_COLOR);
     this.pOut = compile(gl, VS, FS_OUT);
     this.lutTex = this.makeTex(1024, 1, gl.RGBA16F, gl.RGBA, gl.FLOAT, null, gl.LINEAR);
+    this.baseTex = this.makeTex(1024, 1, gl.RGBA16F, gl.RGBA, gl.FLOAT, baseLut(1024), gl.LINEAR);
   }
 
   private makeTex(w: number, h: number, internal: number, format: number, type: number, data: ArrayBufferView | null, filter: number) {
@@ -580,6 +622,7 @@ export class Renderer {
     bind(2, this.pyramid[3].tex, "blurC");
     bind(3, this.pyramid[4].tex, "blurD");
     bind(4, this.lutTex, "lut");
+    bind(5, this.baseTex, "baseLut");
 
     const b = r.basic;
     // White balance: temperature moves blue↔amber, tint green↔magenta (multipliers on linear data).
@@ -594,9 +637,8 @@ export class Renderer {
     // The LibRaw development puts the sensor's white at ~0.5–0.8; the white point leaves ~1.3 stops of
     // highlight headroom above 1.0 that highlights/whites can pull back.
     const raw = this.src?.kind === "raw";
-    gl.uniform1f(P.u("uBase"), raw ? RAW_BASE_CURVE : 0);
+    gl.uniform1i(P.u("rawLook"), raw ? 1 : 0);
     gl.uniform1f(P.u("uBaseGain"), raw ? Math.pow(2, RAW_BASELINE_EV) : 1);
-    gl.uniform1f(P.u("uWhitePt"), raw ? RAW_WHITE : 1);
     gl.uniform1f(P.u("uExp"), b.exposure);
     gl.uniform1f(P.u("uCon"), b.contrast / 100);
     gl.uniform1f(P.u("uHigh"), b.highlights / 100);
@@ -673,7 +715,9 @@ export class Renderer {
     gl.uniform1f(P.u("sharpThr"), ((100 - r.detail.detail) / 100) * 0.03);
     // noise is a property of full-res pixels: grid step of ~1.2 full-res px, at least one proxy pixel
     gl.uniform1f(P.u("nrLum"), before ? 0 : (r.detail.noise ?? 0) / 100);
-    gl.uniform1f(P.u("nrCol"), before ? 0 : (r.detail.colorNoise ?? 0) / 100);
+    // RAWs always get some colour noise reduction (the slider adds to it)
+    const baseNr = this.src.kind === "raw" ? RAW_COLOR_NR : 0;
+    gl.uniform1f(P.u("nrCol"), before ? 0 : 1 - (1 - baseNr) * (1 - (r.detail.colorNoise ?? 0) / 100));
     gl.uniform1f(P.u("nrPx"), Math.max(1, 1.2 * scale));
     gl.uniform1f(P.u("vigAmt"), before ? 0 : r.effects.vignette / 100);
     gl.uniform1f(P.u("vigMid"), r.effects.midpoint / 100);
@@ -718,6 +762,7 @@ export class Renderer {
     const gl = this.gl;
     if (this.srcTex) gl.deleteTexture(this.srcTex);
     gl.deleteTexture(this.lutTex);
+    gl.deleteTexture(this.baseTex);
     for (const t of this.pyramid) this.freeTarget(t);
     this.freeTarget(this.color);
     gl.getExtension("WEBGL_lose_context")?.loseContext();

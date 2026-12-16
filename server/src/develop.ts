@@ -1,6 +1,7 @@
 /**
  * RAW development on the server: LibRaw's dcraw_emu demosaics the RAW and applies the camera colour
- * matrix and the white balance recorded by the camera. The result is linear 16-bit sRGB (PPM), which the
+ * matrix and the white balance recorded by the camera. The result is linear 16-bit ProPhoto RGB (PPM, a
+ * wide gamut, so saturated colours are not clipped to sRGB here), which the
  * browser turns into a float texture – every look adjustment happens in the browser (WebGL), for the
  * preview as well as for the final JPEG, so both always match.
  *
@@ -72,9 +73,9 @@ export async function originalFile(id: string, fileName: string): Promise<string
 
 function runDcraw(input: string, output: string, size: DevelopSize) {
   return new Promise<void>((resolve, reject) => {
-    // -4 linear 16-bit (no gamma, no auto brightening), -w camera white balance, -o 1 sRGB primaries,
+    // -4 linear 16-bit (no gamma, no auto brightening), -w camera white balance, -o 4 ProPhoto primaries,
     // -q 3 AHD demosaic, -H 2 blend clipped highlights (keeps them neutral instead of magenta).
-    const args = ["-4", "-w", "-o", "1", "-q", "3", "-H", "2"];
+    const args = ["-4", "-w", "-o", "4", "-q", "3", "-H", "2"];
     if (size === "half") args.push("-h");
     args.push("-Z", "-", input);
     const out = fs.createWriteStream(output);
@@ -92,9 +93,9 @@ function runDcraw(input: string, output: string, size: DevelopSize) {
   });
 }
 
-/** Developed RAW as 16-bit PPM (big-endian, linear sRGB). */
+/** Developed RAW as 16-bit PPM (big-endian, linear ProPhoto RGB). */
 export async function developed(id: string, fileName: string, size: DevelopSize): Promise<string> {
-  const key = `${safeId(id)}.${size}.ppm`;
+  const key = `${safeId(id)}.${size}.wide.ppm`;
   const file = path.join(CACHE_DIR, key);
   if (await exists(file)) {
     await touch(file);

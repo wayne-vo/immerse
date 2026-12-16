@@ -66,10 +66,14 @@
   ~1,2 Vollbild-Pixel; wirkt erst bei 1:1 voll.
 - Ton-Pipeline (Pass 1): Belichtung/WB szenen-linear ohne Kappen, Lichter/Tiefen/Kontrast/
   Struktur/Klarheit in Blendenstufen (log2-Luminanz) auf einer kantenbewahrenden Basisschicht (Pyramide hat
-  `.r` linear, `.g` log2), erst danach filmischer Übergang `tone()` zum Bildschirm (Weiß = Weißpunkt `W`,
-  Farbton bleibt, Gamut per Entsättigung). RAW: Grundbelichtung `RAW_BASELINE_EV`, Weißpunkt `RAW_WHITE`
-  (Spielraum über 1,0 für Lichter), Basiskurve. JPEG ohne Regler = unverändert (W = 1, Identität).
-  Nie wieder Lichter/Tiefen auf bereits gekapptem Bildschirmbild rechnen.
+  `.r` linear, `.g` log2), erst danach `toneMap()` zum Bildschirm (auf Luminanz, Farbton bleibt, Chroma weich
+  in den Gamut, `QK` 0,8). RAW: Grundbelichtung `RAW_BASELINE_EV`, Grundkurve `RAW_BASE` (Blenden um Mittelgrau →
+  Anzeigewert, an Kamera-JPEGs echter RAW-Dateien gemessen, weichere Schulter), `RAW_PER_CHANNEL`, Grund-Farbrauschminderung
+  `RAW_COLOR_NR`. JPEG ohne Regler = unverändert (Identität bis 1). Regler-Kennlinien am Graukeil kalibriert:
+  Lichter = obere Hälfte (−100: 0,9 → ~0,77), Tiefen = untere Hälfte mit Schutz der Schwarztöne (+100: 0,1 → ~0,24),
+  Kontrast hält die Enden, Weiß/Schwarz verschieben Weiß-/Schwarzpunkt. Nie Lichter/Tiefen auf gekapptem Bildschirmbild rechnen.
+- RAW-Farbraum: dcraw `-o 4` (ProPhoto linear, Cache `*.wide.ppm`, Header `x-immerse-gamut: prophoto`), `source.ts`
+  rechnet in lineares sRGB um und lässt Werte < 0 / > 1 stehen (kein Beschnitt bis zum Gamut-Mapping im Shader).
 - Objektivkorrektur (`web/src/lib/engine/lens.ts`, Server `lens.ts`): Lensfun-Auszug `server/lensfun/lensfun.json`
   (Skript `server/scripts/lensfun.mjs`, CC BY-SA 3.0). Server wählt das Objektiv aus EXIF (oder `lens.name`),
   interpoliert nach Brennweite/Blende und rechnet in bildbezogene Polynome um (r = 1 an der Bildecke).

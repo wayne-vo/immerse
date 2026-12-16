@@ -1,6 +1,8 @@
 /**
  * Loads the pixels of a photo as linear RGB floats.
- *  RAW: the server develops it with LibRaw (dcraw_emu) and sends a 16-bit PPM (linear sRGB, big-endian).
+ *  RAW: the server develops it with LibRaw (dcraw_emu) and sends a 16-bit PPM (linear ProPhoto RGB,
+ *  big-endian). It is converted to linear sRGB primaries here, unclipped: colours outside sRGB keep
+ *  negative components, and the renderer maps them into the display gamut smoothly.
  *  Other images: decoded by the browser, sRGB → linear.
  */
 
@@ -9,7 +11,7 @@ export interface Source {
   kind: "raw" | "image";
   w: number;
   h: number;
-  /** Linear RGB, 3 floats per pixel, row by row. */
+  /** Linear RGB (sRGB primaries, may lie outside 0…1 for wide-gamut RAW data), 3 floats per pixel. */
   data: Float32Array;
   /** Smaller than the original (half-size RAW development or scaled down): a full-size load has more detail. */
   reduced?: boolean;
@@ -73,6 +75,13 @@ export function downscale(src: Float32Array, w: number, h: number, maxEdge: numb
   return { data: out, w: ow, h: oh };
 }
 
+/** Linear ProPhoto RGB → linear sRGB: inverse of LibRaw's sRGB → ProPhoto output matrix (Bradford D65/D50). */
+const PROPHOTO_TO_SRGB = [
+  [2.034193, -0.72742, -0.306766],
+  [-0.228811, 1.231729, -0.002922],
+  [-0.008565, -0.153273, 1.161839],
+];
+
 const SRGB_TO_LINEAR = (() => {
   const t = new Float32Array(256);
   for (let i = 0; i < 256; i++) {
@@ -104,6 +113,17 @@ export async function loadSource(id: string, size: SourceSize, maxEdge: number, 
     const inv = 1 / max;
     if (max > 255) for (let i = 0; i < n; i++) out[i] = dv.getUint16(i * 2, false) * inv;
     else for (let i = 0; i < n; i++) out[i] = SRGB_TO_LINEAR[dv.getUint8(i)];
+    if (res.headers.get("x-immerse-gamut") === "prophoto") {
+      const [m0, m1, m2] = PROPHOTO_TO_SRGB;
+      for (let i = 0; i < n; i += 3) {
+        const r = out[i];
+        const g = out[i + 1];
+        const b = out[i + 2];
+        out[i] = m0[0] * r + m0[1] * g + m0[2] * b;
+        out[i + 1] = m1[0] * r + m1[1] * g + m1[2] * b;
+        out[i + 2] = m2[0] * r + m2[1] * g + m2[2] * b;
+      }
+    }
     const d = downscale(out, w, h, maxEdge);
     return { id, kind, ...d, reduced: size === "half" || d.w < w };
   }

@@ -234,7 +234,7 @@ app.get("/api/assets/:id/thumb", async (c) => {
 
 /**
  * Source pixels for the editor.
- *  RAW: developed by dcraw_emu → 16-bit PPM (linear sRGB). size=half for editing, full for export.
+ *  RAW: developed by dcraw_emu → 16-bit PPM (linear ProPhoto RGB). size=half for editing, full for export.
  *  Other images: the original when the browser can decode it, else Immich's full-size JPEG.
  */
 app.get("/api/assets/:id/source", async (c) => {
@@ -249,6 +249,7 @@ app.get("/api/assets/:id/source", async (c) => {
         "content-type": "image/x-portable-pixmap",
         "content-length": String(st.size),
         "x-immerse-kind": "raw",
+        "x-immerse-gamut": "prophoto",
         "cache-control": "private, max-age=3600",
       },
     });
