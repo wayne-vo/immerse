@@ -18,7 +18,8 @@
 import { curveLut, sampleCurve } from "./curve";
 import { outputSize, outputToSource, type Affine } from "./geo";
 import { lensParams, makeMapper, type LensParams, type LensProfile } from "./lens";
-import { HSL_BANDS, type Full } from "./recipe";
+import { activeMasks } from "./mask";
+import { HSL_BANDS, MAX_MASKS, type Full } from "./recipe";
 import type { Source } from "./source";
 
 /** RAW look: baseline exposure (stops) and the base tone curve, scene stops relative to middle grey →
@@ -102,7 +103,11 @@ uniform bool rawLook;
 uniform bool neutral;      // "before": no adjustments
 uniform vec3 wbMul;
 uniform float uBaseGain;
-uniform float uExp, uCon, uHigh, uShad, uWhite, uBlack, uTex, uClar, uDehaze, uVib, uSat;
+uniform float gExp, gCon, gHigh, gShad, gWhite, gBlack, gTex, gClar, gDehaze, gVib, gSat;
+// masks: one 8-bit layer each (source space) and their local adjustments, added inside the mask
+uniform mediump sampler2DArray masks;
+uniform int maskN;
+uniform vec4 mA[${MAX_MASKS}], mB[${MAX_MASKS}], mC[${MAX_MASKS}];
 uniform float hueC[8], hueW[8], hHue[8], hSat[8], hLum[8];
 uniform bool vigOn;        // lens vignetting correction
 uniform vec3 vigK;
@@ -156,10 +161,30 @@ vec3 curveLookup(vec3 p) {
   return vec3(texture(lut, vec2(q.r, 0.5)).r, texture(lut, vec2(q.g, 0.5)).g, texture(lut, vec2(q.b, 0.5)).b);
 }
 
+// white balance shift of a mask (same formula as the global sliders)
+vec3 wbShift(float t, float n) {
+  vec3 m = vec3(exp2(t * 0.55), exp2(-n * 0.35), exp2(-t * 0.75));
+  return m / dot(m, LW);
+}
+
 void main() {
   vec3 c = texture(src, uv).rgb * uBaseGain;   // wide-gamut RAW data may be negative
+  // local adjustments of all masks at this pixel
+  vec4 LA = vec4(0.0), LB = vec4(0.0), LC = vec4(0.0);
+  if (!neutral) {
+    for (int i = 0; i < ${MAX_MASKS}; i++) {
+      if (i >= maskN) break;
+      float m = texture(masks, vec3(uv, float(i))).r;
+      LA += m * mA[i];
+      LB += m * mB[i];
+      LC += m * mC[i];
+    }
+  }
+  float uExp = gExp + LA.x, uCon = gCon + LA.y, uHigh = gHigh + LA.z, uShad = gShad + LA.w;
+  float uWhite = gWhite + LB.x, uBlack = gBlack + LB.y, uTex = gTex + LB.z, uClar = gClar + LB.w;
+  float uDehaze = gDehaze + LC.x, uSat = gSat + LC.y, uVib = gVib;
   float gain = neutral ? 1.0 : exp2(uExp);
-  vec3 wb = neutral ? vec3(1.0) : wbMul;
+  vec3 wb = neutral ? vec3(1.0) : wbMul * ((LC.z != 0.0 || LC.w != 0.0) ? wbShift(LC.z, LC.w) : vec3(1.0));
   // lens vignetting: brighten towards the corners (r = 1 at the corner); smooth, so it also applies
   // to the local averages below
   if (vigOn) {
@@ -217,7 +242,8 @@ void main() {
   float mn = min(c.r, min(c.g, c.b));
   float q = max(mx > Yt ? (mx - Yt) / max(1.0 - Yt, 1.0e-5) : 0.0, mn < Yt ? (Yt - mn) / max(Yt, 1.0e-6) : 0.0);
   const float QK = 0.8;
-  if (q > QK) c = Yt + (c - Yt) * (QK + (1.0 - QK) * tanh((q - QK) / (1.0 - QK))) / q;
+  // tanh is clamped: some GPUs compute it as (e^2x − 1) / (e^2x + 1), which overflows to NaN (black pixels)
+  if (q > QK) c = Yt + (c - Yt) * (QK + (1.0 - QK) * tanh(min((q - QK) / (1.0 - QK), 9.0))) / q;
   if (rawLook) c = mix(c, pc, RAW_PC);
   vec3 p = enc3(clamp(c, 0.0, 1.0));
   float pd = enc(toneMap(ld));
@@ -288,8 +314,12 @@ uniform sampler2D img;
 uniform vec2 srcTexel;     // 1 / source size
 uniform mat3 geo;          // output uv → source uv
 uniform vec2 outSize;      // output size in pixels (of this render)
-uniform float sharpAmt, sharpPx, sharpThr;
-uniform float nrLum, nrCol, nrPx;   // noise reduction: luminance / colour amount 0..1, step in source px
+uniform float gSharp, sharpPx, sharpThr;
+uniform float gNrLum, nrCol, nrPx;
+uniform mediump sampler2DArray masks;
+uniform int maskN;
+uniform vec4 mD[${MAX_MASKS}];   // per mask: sharpening, noise reduction
+uniform int showMask;            // preview: tint this mask layer (−1 = none)   // noise reduction: luminance / colour amount 0..1, step in source px
 uniform float vigAmt, vigMid, grainAmt, grainScale;
 uniform vec3 bg;
 uniform bool distOn, caOn;   // lens distortion, colour fringes
@@ -334,6 +364,17 @@ void main() {
     fB = caB.x + r * (caB.y + r * caB.z);
   }
   vec3 c = tap(t);
+  float sharpAmt = gSharp, nrLum = gNrLum;
+  for (int i = 0; i < ${MAX_MASKS}; i++) {
+    if (i >= maskN) break;
+    vec4 d = mD[i];
+    if (d.x == 0.0 && d.y == 0.0) continue;
+    float m = texture(masks, vec3(t, float(i))).r;
+    sharpAmt += m * d.x;
+    nrLum += m * d.y;
+  }
+  sharpAmt = max(sharpAmt, 0.0);
+  nrLum = clamp(nrLum, 0.0, 1.0);
 
   // Noise reduction: edge-preserving (bilateral) average over a 5x5 grid. Luminance uses a tight
   // brightness tolerance, colour averages only the chroma over a wider grid, stopped at luminance edges.
@@ -396,6 +437,10 @@ void main() {
     float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
     c += n * grainAmt * 0.12 * (1.0 - abs(l - 0.5));
   }
+  if (showMask >= 0) {
+    float m = texture(masks, vec3(t, float(showMask))).r;
+    c = mix(clamp(c, 0.0, 1.0), vec3(0.95, 0.18, 0.12), m * 0.55);
+  }
   o = vec4(clamp(c, 0.0, 1.0), 1.0);
 }`;
 
@@ -445,6 +490,8 @@ export interface RenderOptions {
   /** Size of the full-resolution image (long edge), for resolution-independent radii. */
   fullLong: number;
   background?: [number, number, number];
+  /** preview: tint the n-th active mask */
+  showMask?: number;
 }
 
 export class Renderer {
@@ -462,6 +509,10 @@ export class Renderer {
   private lutKey = "";
   private colorKey = "";
   private lens: LensProfile | null = null;
+  private maskTex: WebGLTexture;
+  private maskDim = { w: 1, h: 1, n: 1 };
+  private maskN = 0;
+  private maskKey = "";
   readonly maxTexture: number;
 
   constructor(readonly canvas: HTMLCanvasElement | OffscreenCanvas) {
@@ -481,6 +532,47 @@ export class Renderer {
     this.pOut = compile(gl, VS, FS_OUT);
     this.lutTex = this.makeTex(1024, 1, gl.RGBA16F, gl.RGBA, gl.FLOAT, null, gl.LINEAR);
     this.baseTex = this.makeTex(1024, 1, gl.RGBA16F, gl.RGBA, gl.FLOAT, baseLut(1024), gl.LINEAR);
+    this.maskTex = this.makeMaskTex(1, 1, 1);
+  }
+
+  private makeMaskTex(w: number, h: number, n: number) {
+    const gl = this.gl;
+    const t = gl.createTexture()!;
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY, t);
+    gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 1, gl.R8, w, h, n);
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    this.maskDim = { w, h, n };
+    return t;
+  }
+
+  /**
+   * Mask layers (see engine/mask.ts), in the order of activeMasks(recipe). Only layers whose
+   * content changed (by key) are uploaded again.
+   */
+  setMasks(mw: number, mh: number, layers: { key: string; data: () => Uint8Array }[]) {
+    const gl = this.gl;
+    const n = layers.length;
+    const all = `${mw}x${mh}|` + layers.map((l) => l.key).join("|");
+    if (all === this.maskKey) return;
+    const old = this.maskKey.split("|");
+    const fresh = mw !== this.maskDim.w || mh !== this.maskDim.h || Math.max(1, n) > this.maskDim.n;
+    if (fresh) {
+      gl.deleteTexture(this.maskTex);
+      // a little room to grow, so adding a mask does not reallocate every time
+      this.maskTex = this.makeMaskTex(mw, mh, Math.min(MAX_MASKS, Math.max(1, n + (n ? 2 : 0))));
+    }
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.maskTex);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    layers.forEach((l, i) => {
+      if (!fresh && old[0] === `${mw}x${mh}` && old[i + 1] === l.key) return;
+      gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, i, mw, mh, 1, gl.RED, gl.UNSIGNED_BYTE, l.data());
+    });
+    this.maskN = n;
+    this.maskKey = all;
+    this.colorKey = "";
   }
 
   private makeTex(w: number, h: number, internal: number, format: number, type: number, data: ArrayBufferView | null, filter: number) {
@@ -596,7 +688,8 @@ export class Renderer {
   private colorPass(r: Full, before: boolean) {
     const gl = this.gl;
     const lp = this.lensParams(r, before);
-    const key = JSON.stringify([before, r.wb, r.basic, r.curve, r.hsl, this.src?.kind, lp?.vig]);
+    const ms = activeMasks(r);
+    const key = JSON.stringify([before, r.wb, r.basic, r.curve, r.hsl, this.src?.kind, lp?.vig, this.maskKey, ms.map((m) => m.adj)]);
     if (key === this.colorKey) return;
     this.colorKey = key;
 
@@ -623,6 +716,25 @@ export class Renderer {
     bind(3, this.pyramid[4].tex, "blurD");
     bind(4, this.lutTex, "lut");
     bind(5, this.baseTex, "baseLut");
+    gl.activeTexture(gl.TEXTURE6);
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.maskTex);
+    gl.uniform1i(P.u("masks"), 6);
+    const n = Math.min(this.maskN, ms.length);
+    gl.uniform1i(P.u("maskN"), n);
+    if (n) {
+      const A: number[] = [];
+      const B: number[] = [];
+      const C: number[] = [];
+      for (const m of ms.slice(0, n)) {
+        const a = m.adj;
+        A.push(a.exposure, a.contrast / 100, a.highlights / 100, a.shadows / 100);
+        B.push(a.whites / 100, a.blacks / 100, a.texture / 100, a.clarity / 100);
+        C.push(a.dehaze / 100, a.saturation / 100, a.temp / 100, a.tint / 100);
+      }
+      gl.uniform4fv(P.u("mA"), A);
+      gl.uniform4fv(P.u("mB"), B);
+      gl.uniform4fv(P.u("mC"), C);
+    }
 
     const b = r.basic;
     // White balance: temperature moves blue↔amber, tint green↔magenta (multipliers on linear data).
@@ -639,17 +751,17 @@ export class Renderer {
     const raw = this.src?.kind === "raw";
     gl.uniform1i(P.u("rawLook"), raw ? 1 : 0);
     gl.uniform1f(P.u("uBaseGain"), raw ? Math.pow(2, RAW_BASELINE_EV) : 1);
-    gl.uniform1f(P.u("uExp"), b.exposure);
-    gl.uniform1f(P.u("uCon"), b.contrast / 100);
-    gl.uniform1f(P.u("uHigh"), b.highlights / 100);
-    gl.uniform1f(P.u("uShad"), b.shadows / 100);
-    gl.uniform1f(P.u("uWhite"), b.whites / 100);
-    gl.uniform1f(P.u("uBlack"), b.blacks / 100);
-    gl.uniform1f(P.u("uTex"), b.texture / 100);
-    gl.uniform1f(P.u("uClar"), b.clarity / 100);
-    gl.uniform1f(P.u("uDehaze"), b.dehaze / 100);
-    gl.uniform1f(P.u("uVib"), b.vibrance / 100);
-    gl.uniform1f(P.u("uSat"), b.saturation / 100);
+    gl.uniform1f(P.u("gExp"), b.exposure);
+    gl.uniform1f(P.u("gCon"), b.contrast / 100);
+    gl.uniform1f(P.u("gHigh"), b.highlights / 100);
+    gl.uniform1f(P.u("gShad"), b.shadows / 100);
+    gl.uniform1f(P.u("gWhite"), b.whites / 100);
+    gl.uniform1f(P.u("gBlack"), b.blacks / 100);
+    gl.uniform1f(P.u("gTex"), b.texture / 100);
+    gl.uniform1f(P.u("gClar"), b.clarity / 100);
+    gl.uniform1f(P.u("gDehaze"), b.dehaze / 100);
+    gl.uniform1f(P.u("gVib"), b.vibrance / 100);
+    gl.uniform1f(P.u("gSat"), b.saturation / 100);
     const centers = HSL_BANDS.map((x) => x.hue);
     const widths = centers.map((c, i) => {
       const prev = centers[(i + 7) % 8];
@@ -710,11 +822,11 @@ export class Renderer {
     gl.uniform2f(P.u("outSize"), opt.width, opt.height);
     const scale = Math.max(this.src.w, this.src.h) / opt.fullLong; // proxy px per full-res px
     const before = !!opt.before;
-    gl.uniform1f(P.u("sharpAmt"), before ? 0 : r.detail.sharpen / 100);
+    gl.uniform1f(P.u("gSharp"), before ? 0 : r.detail.sharpen / 100);
     gl.uniform1f(P.u("sharpPx"), r.detail.radius * scale);
     gl.uniform1f(P.u("sharpThr"), ((100 - r.detail.detail) / 100) * 0.03);
     // noise is a property of full-res pixels: grid step of ~1.2 full-res px, at least one proxy pixel
-    gl.uniform1f(P.u("nrLum"), before ? 0 : (r.detail.noise ?? 0) / 100);
+    gl.uniform1f(P.u("gNrLum"), before ? 0 : (r.detail.noise ?? 0) / 100);
     // RAWs always get some colour noise reduction (the slider adds to it)
     const baseNr = this.src.kind === "raw" ? RAW_COLOR_NR : 0;
     gl.uniform1f(P.u("nrCol"), before ? 0 : 1 - (1 - baseNr) * (1 - (r.detail.colorNoise ?? 0) / 100));
@@ -732,6 +844,14 @@ export class Renderer {
     gl.uniform1i(P.u("caOn"), lp?.ca ? 1 : 0);
     gl.uniform3fv(P.u("caR"), lp?.ca?.r ?? [1, 0, 0]);
     gl.uniform3fv(P.u("caB"), lp?.ca?.b ?? [1, 0, 0]);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.maskTex);
+    gl.uniform1i(P.u("masks"), 1);
+    const ms = activeMasks(r);
+    const n = before ? 0 : Math.min(this.maskN, ms.length);
+    gl.uniform1i(P.u("maskN"), n);
+    if (n) gl.uniform4fv(P.u("mD"), ms.slice(0, n).flatMap((m) => [m.adj.sharpness / 100, m.adj.noise / 100, 0, 0]));
+    gl.uniform1i(P.u("showMask"), opt.showMask !== undefined && opt.showMask < n ? opt.showMask : -1);
     const bg = opt.background ?? [0.078, 0.086, 0.106];
     gl.uniform3f(P.u("bg"), bg[0], bg[1], bg[2]);
     this.draw();
@@ -763,6 +883,7 @@ export class Renderer {
     if (this.srcTex) gl.deleteTexture(this.srcTex);
     gl.deleteTexture(this.lutTex);
     gl.deleteTexture(this.baseTex);
+    gl.deleteTexture(this.maskTex);
     for (const t of this.pyramid) this.freeTarget(t);
     this.freeTarget(this.color);
     gl.getExtension("WEBGL_lose_context")?.loseContext();

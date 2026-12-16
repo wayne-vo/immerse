@@ -6,7 +6,8 @@
 # Everything else (admin account, Immich address, API key, users) is set up in the app.
 # Data (users, recipes, presets, RAW cache) lives in ./data next to this file.
 #
-# Optional AI retouching (IOPaint: LaMa removes, SAM 2.1 selects; CPU, ~2 GB RAM while working):
+# Optional AI retouching (IOPaint: LaMa removes, SAM 2.1 selects; CPU, ~2 GB RAM while working) and automatic
+# mask selections (subject, sky, people):
 #   COMPOSE_PROFILES=ai docker compose up -d --build     (or put COMPOSE_PROFILES=ai into a .env file)
 
 services:
@@ -23,6 +24,8 @@ services:
       CACHE_GB: "8"
       # AI retouching; the app hides the AI tools while this container is not running.
       IOPAINT_URL: http://iopaint:8080
+      # automatic selections for masks (subject, sky, people), same container
+      SEGMENT_URL: http://iopaint:8081
     volumes:
       - ./data:/data
     mem_limit: 1600m
@@ -40,4 +43,4 @@ services:
       THREADS: "4"
     volumes:
       - ./data/models:/models
-    mem_limit: 2500m
+    mem_limit: 3000m

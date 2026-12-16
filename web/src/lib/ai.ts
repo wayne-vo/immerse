@@ -10,6 +10,8 @@ export interface AiStatus {
   available: boolean;
   model?: string | null;
   segment?: boolean;
+  /** automatic mask selections (subject, sky, people) */
+  masks?: boolean;
   /** Fill models the server offers ("lama", "mat"). */
   models?: string[];
   reason?: string;
@@ -34,7 +36,7 @@ const ENC = new Uint8Array(4096).map((_, i) => Math.round(toSrgb(i / 4095) * 255
 const enc = (v: number) => ENC[Math.min(4095, Math.max(0, Math.round(v * 4095)))];
 
 /** Crop of linear RGB data as sRGB ImageData. */
-function cropImage(data: Float32Array, w: number, x0: number, y0: number, cw: number, ch: number) {
+export function cropImage(data: Float32Array, w: number, x0: number, y0: number, cw: number, ch: number) {
   const img = new ImageData(cw, ch);
   for (let y = 0; y < ch; y++) {
     for (let x = 0; x < cw; x++) {
@@ -49,7 +51,7 @@ function cropImage(data: Float32Array, w: number, x0: number, y0: number, cw: nu
   return img;
 }
 
-function canvasOf(img: ImageData) {
+export function canvasOf(img: ImageData) {
   const c = document.createElement("canvas");
   c.width = img.width;
   c.height = img.height;
@@ -57,7 +59,7 @@ function canvasOf(img: ImageData) {
   return c;
 }
 
-const toB64 = (c: HTMLCanvasElement, type = "image/png", q?: number) => c.toDataURL(type, q).split(",")[1];
+export const toB64 = (c: HTMLCanvasElement, type = "image/png", q?: number) => c.toDataURL(type, q).split(",")[1];
 
 async function pixelsOf(blob: Blob, w?: number, h?: number) {
   const bmp = await createImageBitmap(blob, { premultiplyAlpha: "none", colorSpaceConversion: "none" });
@@ -665,7 +667,7 @@ function soften(img: ImageData, mask: Uint8Array, w: number, h: number, r: numbe
   for (let i = 0; i < n; i++) if (mask[i]) for (let c = 0; c < 3; c++) img.data[i * 4 + c] = Math.round(a[i * 3 + c]);
 }
 
-function dilate(m: Uint8Array, w: number, h: number, r: number) {
+export function dilate(m: Uint8Array, w: number, h: number, r: number) {
   // separable square dilation, then the corners are fine for a mask edge
   const a = new Uint8Array(m.length);
   for (let y = 0; y < h; y++) {

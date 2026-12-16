@@ -1,6 +1,7 @@
 # syntax=docker/dockerfile:1
 # IOPaint (https://github.com/Sanster/IOPaint) on the CPU for Immerse's AI retouching:
 #   LaMa removes objects, SAM 2.1 (tiny) selects an object from a tap.
+#   segment.py (port 8081) makes the automatic mask selections: subject (ISNet), sky and people (Mask2Former).
 # Models are downloaded on first start into /models (volume), roughly 350 MB.
 FROM python:3.11-slim
 ENV PIP_NO_CACHE_DIR=1 PYTHONUNBUFFERED=1 \
@@ -9,13 +10,17 @@ ARG IOPAINT_VERSION=1.6.0
 RUN pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu \
  && pip install "iopaint==${IOPAINT_VERSION}" \
  # headless OpenCV: no GUI libraries needed in the container
- && pip uninstall -y opencv-python && pip install opencv-python-headless
+ && pip uninstall -y opencv-python && pip install opencv-python-headless \
+ # automatic selections for masks (segment.py)
+ && pip install onnxruntime scipy
 VOLUME /models
-EXPOSE 8080
+COPY segment.py /app/segment.py
+EXPOSE 8080 8081
 # EXTRA_MODELS are downloaded at start (once, into /models) so the app can switch to them
 ENV MODEL=lama EXTRA_MODELS=mat SEG_MODEL=sam2_1_tiny THREADS=2
 HEALTHCHECK --interval=30s --timeout=5s --start-period=300s \
   CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/v1/model', timeout=4)" || exit 1
-CMD for m in $EXTRA_MODELS; do iopaint download --model "$m" --model-dir /models || true; done; \
+CMD (cd /app && OMP_NUM_THREADS=$THREADS python -m uvicorn segment:app --host 0.0.0.0 --port 8081 --log-level warning &) ; \
+    for m in $EXTRA_MODELS; do iopaint download --model "$m" --model-dir /models || true; done; \
     export OMP_NUM_THREADS=$THREADS; exec iopaint start --host 0.0.0.0 --port 8080 --device cpu --model "$MODEL" --model-dir /models \
     --enable-interactive-seg --interactive-seg-model "$SEG_MODEL" --interactive-seg-device cpu

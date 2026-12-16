@@ -57,6 +57,94 @@ export interface LensCorr {
   caB: number;
 }
 
+/** One part of a mask. Positions are normalised to the (oriented) source image like spots, so crop and
+ *  rotation do not move a mask; sizes are relative to the long edge. */
+export interface MaskComp {
+  kind: "linear" | "radial" | "brush" | "subject" | "sky" | "people" | "object";
+  /** how it combines with the parts before it: add (union), sub (subtract), int (intersect) */
+  op: "add" | "sub" | "int";
+  invert?: boolean;
+  /** linear: full effect at (x0, y0), none at (x1, y1) */
+  x0?: number;
+  y0?: number;
+  x1?: number;
+  y1?: number;
+  /** radial: centre, radii (relative to the long edge), rotation in degrees, soft edge 0…1 (inside = effect) */
+  cx?: number;
+  cy?: number;
+  rx?: number;
+  ry?: number;
+  angle?: number;
+  feather?: number;
+  /** brush: painted strokes (erase = takes away) */
+  strokes?: MaskStroke[];
+  /** AI selections: id of the stored mask PNG (grey = coverage), see lib/masks.ts */
+  mask?: string;
+  /** people: which of the detected people (index into the AI result), for the label only */
+  label?: string;
+}
+
+export interface MaskStroke {
+  /** points, normalised source coordinates */
+  pts: [number, number][];
+  /** radius relative to the long edge */
+  r: number;
+  /** soft edge share of the radius 0…1 */
+  feather: number;
+  /** 0…1 */
+  flow: number;
+  erase?: boolean;
+}
+
+/** Local adjustments of a mask: added to the global sliders inside the mask (same scales). */
+export interface MaskAdj {
+  exposure: number;
+  contrast: number;
+  highlights: number;
+  shadows: number;
+  whites: number;
+  blacks: number;
+  temp: number;
+  tint: number;
+  texture: number;
+  clarity: number;
+  dehaze: number;
+  saturation: number;
+  sharpness: number;
+  noise: number;
+}
+
+export interface Mask {
+  id: string;
+  name: string;
+  comps: MaskComp[];
+  adj: MaskAdj;
+  /** strength of the whole mask 0…100 */
+  amount: number;
+  /** switched off (kept, not rendered) */
+  hidden?: boolean;
+}
+
+export const MASK_ADJ: MaskAdj = {
+  exposure: 0,
+  contrast: 0,
+  highlights: 0,
+  shadows: 0,
+  whites: 0,
+  blacks: 0,
+  temp: 0,
+  tint: 0,
+  texture: 0,
+  clarity: 0,
+  dehaze: 0,
+  saturation: 0,
+  sharpness: 0,
+  noise: 0,
+};
+
+/** Most masks the renderer draws at once. */
+export const MAX_MASKS = 16;
+
 export interface Recipe {
   wb?: { temp: number; tint: number };
   basic?: {
@@ -79,9 +167,10 @@ export interface Recipe {
   lens?: LensCorr;
   geo?: Geo;
   spots?: Spot[];
+  masks?: Mask[];
 }
 
-export const GROUPS = ["wb", "basic", "curve", "hsl", "detail", "lens", "effects", "geo", "spots"] as const;
+export const GROUPS = ["wb", "basic", "curve", "hsl", "detail", "lens", "effects", "geo", "spots", "masks"] as const;
 export type Group = (typeof GROUPS)[number];
 
 export const GROUP_LABEL: Record<Group, string> = {
@@ -94,10 +183,11 @@ export const GROUP_LABEL: Record<Group, string> = {
   effects: "Effekte",
   geo: "Zuschnitt & Ausrichtung",
   spots: "Bereichsreparatur",
+  masks: "Masken",
 };
 
 /** Groups that are usually not synced to other photos. */
-export const LOCAL_GROUPS: Group[] = ["geo", "spots"];
+export const LOCAL_GROUPS: Group[] = ["geo", "spots", "masks"];
 
 export const LINEAR: CurvePoint[] = [
   [0, 0],
@@ -126,6 +216,7 @@ export const DEF = {
   lens: { profile: false, dist: 100, vig: 100, ca: true, mDist: 0, mVig: 0, caR: 0, caB: 0 } as LensCorr,
   geo: { rot: 0, flip: false, angle: 0, crop: null } as Geo,
   spots: [] as Spot[],
+  masks: [] as Mask[],
 } satisfies Required<Recipe>;
 
 export type Full = typeof DEF;
@@ -147,6 +238,7 @@ export function full(r: Recipe | null | undefined): Full {
     lens: { ...DEF.lens, ...o.lens },
     geo: { ...DEF.geo, ...o.geo },
     spots: o.spots ?? [],
+    masks: (o.masks ?? []).map((m) => ({ ...m, adj: { ...MASK_ADJ, ...m.adj }, amount: m.amount ?? 100 })),
   };
 }
 

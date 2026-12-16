@@ -59,6 +59,8 @@ const FAL_API = (process.env.FAL_API_URL ?? "https://api.fal.ai").replace(/\/+$/
 /** Removing: Flux Erase (fills from the surroundings, adds nothing); with a wish: Flux Fill (paints the prompt). */
 const FAL_ERASE = "fal-ai/flux-pro/v1/erase";
 const FAL_FILL = "fal-ai/flux-pro/v1/fill";
+/** Mask selections by concept (sky, person): SAM 3, $0.005 per request (December 2026). */
+const FAL_SAM = "fal-ai/sam-3/image";
 /** USD for an image of `mp` megapixels (prices of fal.ai, December 2026). */
 const falPrice = (wish: boolean, mp: number) => (wish ? Math.ceil(mp) * 0.05 : 0.03 + Math.max(0, Math.ceil(mp) - 1) * 0.004);
 
@@ -201,6 +203,53 @@ export function externalRoutes(app: Hono) {
         });
       }
       return await elevenlabsInpaint(me, a.key, b, wish);
+    } catch (e) {
+      const st = (e as { status?: number }).status;
+      return c.json({ error: (e as Error).message }, st === 401 || st === 402 || st === 403 ? 400 : 502);
+    }
+  });
+}
+
+/** fal.ai SAM 3: { image: base64 JPEG, w, h, kind: sky | people } → same shape as /api/ai/masks. */
+export function externalMaskRoutes(app: Hono) {
+  app.post("/api/ext/masks", async (c) => {
+    const s = getSettings(uid());
+    if (!s.falKey) return c.json({ error: "Kein fal.ai-Schlüssel eingerichtet (Einstellungen → KI)" }, 412);
+    const b = (await c.req.json()) as { image?: string; w?: number; h?: number; kind?: string };
+    if (!b.image || b.image.length > MAX_B64 || !b.w || !b.h || !["sky", "people"].includes(b.kind ?? "")) return c.json({ error: "Ungültige Anfrage" }, 400);
+    const people = b.kind === "people";
+    try {
+      const body = {
+        image_url: `data:image/jpeg;base64,${b.image}`,
+        prompt: people ? "person" : "sky",
+        return_multiple_masks: people,
+        max_masks: people ? 32 : 1,
+        apply_mask: false,
+        include_scores: true,
+        include_boxes: true,
+        output_format: "png",
+        sync_mode: true,
+      };
+      const r = (await (await fal(s.falKey, `${FAL_RUN}/${FAL_SAM}`, { method: "POST", body: JSON.stringify(body) }, 120_000)).json()) as {
+        masks?: { url: string }[];
+        scores?: number[];
+        boxes?: number[][];
+      };
+      const masks = [];
+      for (const [i, m] of (r.masks ?? []).entries()) {
+        const bytes = m.url.startsWith("data:")
+          ? Buffer.from(m.url.slice(m.url.indexOf(",") + 1), "base64")
+          : Buffer.from(await (await fetch(m.url, { signal: AbortSignal.timeout(60_000) })).arrayBuffer());
+        const [cx, cy, bw, bh] = r.boxes?.[i] ?? [0.5, 0.5, 1, 1];
+        masks.push({
+          label: people ? "person" : "sky",
+          score: r.scores?.[i] ?? 1,
+          box: [(cx - bw / 2) * b.w, (cy - bh / 2) * b.h, (cx + bw / 2) * b.w, (cy + bh / 2) * b.h],
+          area: bw * bh,
+          png: bytes.toString("base64"),
+        });
+      }
+      return c.json({ w: b.w, h: b.h, masks });
     } catch (e) {
       const st = (e as { status?: number }).status;
       return c.json({ error: (e as Error).message }, st === 401 || st === 402 || st === 403 ? 400 : 502);

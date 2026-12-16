@@ -9,7 +9,7 @@
   und phone (Schublade + untere Werkzeugleiste). Touch-Größen per Tailwind-Variante `touch:`
   (pointer: coarse); Änderungen an Reglern/Panels in allen drei Layouts prüfen (Playwright „iPad Pro 11 landscape“,
   „iPhone 15 Pro“). Telefon im Entwickeln: feste untere Leiste (Bearbeiten, Presets, Freistellen,
-  Reparieren, Verlauf, Finalisieren); „Bearbeiten“ zeigt darüber eine Kategorie-Zeile (Auto, Licht, Farbe, Effekte, Details,
+  Reparieren, Masken, Verlauf, Finalisieren); „Bearbeiten“ zeigt darüber eine Kategorie-Zeile (Auto, Licht, Farbe, Effekte, Details,
   Optik) und die Regler nur einer Kategorie (`phoneCat`, aktive nochmal antippen = einklappen).
 - Zoom im Entwickeln: CSS-Transform (`zv` = Faktor zu „Einpassen“ + Verschiebung) auf der Fotobox, Canvas rendert in
   Zweierpotenzen mit (`renderZ`, max. Quellauflösung). Overlays darin rechnen über `getBoundingClientRect` zurück und
@@ -45,6 +45,17 @@
   Weiche Kante (Regler „Weiche Kante“ auch bei KI, `feather` 0–1, Standard 0,5): die KI füllt eine um `band`
   breitere Fläche, die Patch-Alpha steigt vom Rand dieser Fläche über `ramp` Pixel weich an (Objekt + SAM-Spielraum
   immer voll ersetzt). Wird beim Entfernen in den Patch eingebacken, nachträglich nicht änderbar.
+- Masken (lokale Korrekturen, Rezept-Gruppe `masks`, Werkzeug „Masken“, Taste K): je Maske Teile (`MaskComp`:
+  linear, radial, brush, subject, sky, people) mit Hinzufügen/Abziehen/Schnitt und Umkehren, eigene Regler (`MaskAdj`)
+  + Stärke, max. `MAX_MASKS` 16. `lib/engine/mask.ts` rastert jede Maske auf der CPU in festen `MASK_EDGE` 2048 px
+  (Quellkoordinaten) → Vorschau = Export; Renderer als R8-Texture-Array, Regler werden pro Pixel zu den globalen
+  addiert (Pass 1 Ton/Farbe, Pass 2 Schärfen/Rauschen). KI-Teile speichern ein Graustufen-PNG über `/api/patches`
+  (`lib/masks.ts`, Kanten per Guided Filter ans Foto angepasst). Erkennung lokal: `iopaint/segment.py` (Port 8081 im
+  KI-Container, `SEGMENT_URL`): Motiv = ISNet (ONNX), Himmel/Personen = Mask2Former (COCO panoptisch), Modelle nach
+  3 min Leerlauf entladen. Optional fal.ai SAM 3 (`/api/ext/masks`, Himmel/Personen, Schalter Lokal/fal.ai).
+  „Personen im Hintergrund“ (Reparieren und Masken): nummerierte Kästen, Vorauswahl = alle bis auf die größten,
+  „Mit KI entfernen“ = je Person ein KI-Spot, ein Rückgängig-Schritt. Im Shader `toneMap` das `tanh`-Argument
+  begrenzen (sonst NaN = schwarze Flecken bei starker Belichtung).
 - Externe KI (`server/src/external.ts`): bevorzugt fal.ai (Entfernen: `fal-ai/flux-pro/v1/erase`, ≤ 4 MP, ~3–4 Cent; mit Wunsch-Text `fal-ai/flux-pro/v1/fill` – Fill malt sonst Objekte hinein; synchron, Bild + Maske als
   Data-URI, Maske weiß = füllen, Fill 0,05 $ je angefangenem MP, ≤ 2 MP, Größen in 16er-Schritten; Guthaben
   `GET api.fal.ai/v1/account/billing?expand=credits`, Schlüssel `user_settings.falKey`). Alternativ ElevenLabs-Bild-API (`POST /v1/flows/image`, `gpt-image-2`, Bild +
