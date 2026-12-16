@@ -11,6 +11,8 @@ function scopeBody(s: Scope) {
       return { month: s.month };
     case "album":
       return { albumId: s.id };
+    case "folder":
+      return { folderId: s.id };
     case "edited":
       return { edited: true };
     case "favorites":
@@ -59,6 +61,7 @@ export function scopeTitle(s: Scope) {
     case "trash":
       return "Papierkorb";
     case "album":
+    case "folder":
       return s.name;
     case "month": {
       const [y, m] = s.month.split("-").map(Number);

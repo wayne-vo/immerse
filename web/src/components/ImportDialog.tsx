@@ -99,7 +99,7 @@ export function ImportDialog() {
   const [target, setTarget] = useState<Target>("none");
   const [albumId, setAlbumId] = useState<string | null>(null);
   const [newName, setNewName] = useState("");
-  const [newFolder, setNewFolder] = useState<number | null>(null);
+  const [newFolder, setNewFolder] = useState<string | null>(null);
   const [phase, setPhase] = useState<Phase>("pick");
   const [progress, setProgress] = useState({ done: 0, bytes: 0, total: 0, current: "" });
   const [outcome, setOutcome] = useState<Outcome | null>(null);

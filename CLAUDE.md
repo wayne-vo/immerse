@@ -131,8 +131,15 @@
   ohne deviceId/deviceAssetId, Papierkorb `DELETE /api/assets {force:false}`).
 - Testen ohne echtes Immich: kleine Nachbildung der benutzten Endpunkte + Playwright mit
   `--use-angle=swiftshader --enable-unsafe-swiftshader` (WebGL2 mit Float-Rendertargets).
-- Album-Ordner: Tabellen `album_folders`/`album_folder_items` (je Benutzer, nur Immerse). Ordner auflösen
-  verschiebt Inhalt eine Ebene hoch. Import: `POST /api/import` (Rohdaten als Body, eine Datei je Request)
+- Album-Ordner = Immich-Tags (`server/src/folders.ts`): Ordner „Urlaub/2019“ = verschachtelter Tag, ganzer Tag-Baum
+  wird als Ordner gezeigt (gleiche Struktur wie andere Apps am selben Immich). Welches Album in welchem Ordner liegt,
+  steht in `album_tags` (Immich kann Alben nicht taggen); alle Fotos eines einsortierten Albums tragen genau den Tag
+  ihres Ordners (nicht die darüber). Album verschieben = alten Tag ab (außer ein anderes Album hält das Foto dort),
+  neuen drauf; Fotos, die anderswo ins Album kamen, taggt `syncSoon` (höchstens alle 10 min). Umbenennen/Verschieben
+  baut den Tag-Zweig neu (Immich kann Tags nicht umbenennen); Ordner auflösen verschiebt Alben, Unterordner und
+  Fotos eine Ebene hoch. Tag-IDs ändern sich dabei → Zuordnung über Pfad bzw. Tags eines Albumfotos reparieren
+  (`repair`). Alte Tabellen `album_folders`/`album_folder_items` werden je Benutzer einmal in Tags umgewandelt.
+  Scope `folder` = alle Fotos des Tags inkl. Unterordner. Finalisieren übernimmt Alben und Tags des Originals. Import: `POST /api/import` (Rohdaten als Body, eine Datei je Request)
   streamt nach `data/tmp` und lädt per `fs.openAsBlob` zu Immich hoch.
 - iOS-Web-App: `#status-strip` + `apple-mobile-web-app-status-bar-style=default` (wie Intersphere),
   `#root` polstert oben `--top-strip` und unten die Safe Area. Kein `<label>` um mehrere Buttons (Field).

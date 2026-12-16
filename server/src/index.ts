@@ -168,7 +168,7 @@ function editedMap(ids: string[]) {
 }
 
 app.post("/api/assets/search", async (c) => {
-  const q = (await c.req.json()) as { albumId?: string; month?: string; page?: number; edited?: boolean; favorite?: boolean; trash?: boolean };
+  const q = (await c.req.json()) as { albumId?: string; folderId?: string; month?: string; page?: number; edited?: boolean; favorite?: boolean; trash?: boolean };
   if (q.edited) {
     // Everything with a recipe, newest edit first.
     const rows = db.prepare("SELECT asset_id FROM recipes WHERE user_id = ? ORDER BY updated_at DESC LIMIT 1000").all(uid()) as { asset_id: string }[];
@@ -182,6 +182,11 @@ app.post("/api/assets/search", async (c) => {
   const body: Record<string, unknown> = { page: q.page ?? 1, size: 500, type: "IMAGE", withExif: true, order: "desc", visibility: "timeline" };
   if (q.albumId) {
     body.albumIds = [q.albumId];
+    delete body.visibility;
+  }
+  if (q.folderId) {
+    // A folder is a tag; Immich's tag search includes all sub-folders.
+    body.tagIds = [q.folderId];
     delete body.visibility;
   }
   if (q.favorite) body.isFavorite = true;

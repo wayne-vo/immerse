@@ -26,7 +26,7 @@ export interface FolderNode extends Folder {
 
 /** Builds the folder tree; albums without a folder (or in a folder that is gone) come back as `loose`. */
 export function buildTree(data: FolderData | undefined, albums: Album[]) {
-  const nodes = new Map<number, FolderNode>();
+  const nodes = new Map<string, FolderNode>();
   for (const f of data?.folders ?? []) nodes.set(f.id, { ...f, children: [], albums: [], depth: 0, count: 0 });
   const roots: FolderNode[] = [];
   for (const n of nodes.values()) {
@@ -225,12 +225,12 @@ export function FolderPicker({
   exclude,
 }: {
   roots: FolderNode[];
-  value: number | null;
-  onChange: (id: number | null) => void;
-  exclude?: number;
+  value: string | null;
+  onChange: (id: string | null) => void;
+  exclude?: string;
 }) {
   const list = flatFolders(roots);
-  const hidden = new Set<number>();
+  const hidden = new Set<string>();
   if (exclude !== undefined) {
     const mark = (n: FolderNode) => {
       hidden.add(n.id);
@@ -239,7 +239,7 @@ export function FolderPicker({
     const ex = list.find((n) => n.id === exclude);
     if (ex) mark(ex);
   }
-  const row = (id: number | null, label: string, depth: number) => (
+  const row = (id: string | null, label: string, depth: number) => (
     <button
       key={id ?? "none"}
       onClick={() => onChange(id)}
@@ -271,12 +271,12 @@ function MoveDialog({
 }: {
   title: string;
   roots: FolderNode[];
-  current: number | null;
-  exclude?: number;
+  current: string | null;
+  exclude?: string;
   onClose: () => void;
-  onMove: (id: number | null) => Promise<void>;
+  onMove: (id: string | null) => Promise<void>;
 }) {
-  const [target, setTarget] = useState<number | null>(current);
+  const [target, setTarget] = useState<string | null>(current);
   const [busy, setBusy] = useState(false);
   return (
     <Modal
@@ -316,24 +316,25 @@ function MoveDialog({
 // ---- Tree ---------------------------------------------------------------------------------
 
 type Dialog =
-  | { kind: "newFolder"; parentId: number | null }
+  | { kind: "newFolder"; parentId: string | null }
   | { kind: "rename"; folder: FolderNode }
   | { kind: "moveFolder"; folder: FolderNode }
-  | { kind: "moveAlbum"; album: Album; current: number | null }
-  | { kind: "newAlbum"; folderId: number | null };
+  | { kind: "moveAlbum"; album: Album; current: string | null }
+  | { kind: "newAlbum"; folderId: string | null };
 
 const DRAG_ALBUM = "application/x-immerse-album";
 const DRAG_FOLDER = "application/x-immerse-folder";
 
-function loadOpen(): Set<number> {
+function loadOpen(): Set<string> {
   try {
-    return new Set(JSON.parse(localStorage.getItem("immerse.openFolders") ?? "[]") as number[]);
+    // Keyed by tag path: tag ids change when a folder is renamed or moved.
+    return new Set((JSON.parse(localStorage.getItem("immerse.openFolders") ?? "[]") as unknown[]).filter((x): x is string => typeof x === "string"));
   } catch {
     return new Set();
   }
 }
 
-/** The "Alben" section of the catalog: albums from Immich, grouped in Immerse's own folders. */
+/** The "Alben" section of the catalog: albums from Immich, grouped in folders (Immich tags, see server folders.ts). */
 export function AlbumTree() {
   const qc = useQueryClient();
   const albums = useAlbums();
@@ -341,29 +342,32 @@ export function AlbumTree() {
   const { roots, loose } = useMemo(() => buildTree(folders.data, albums.data ?? []), [folders.data, albums.data]);
   const [open, setOpen] = useState(loadOpen);
   const [dialog, setDialog] = useState<Dialog | null>(null);
-  const [dropOn, setDropOn] = useState<number | "root" | null>(null);
+  const [dropOn, setDropOn] = useState<string | "root" | null>(null);
+  const scope = useApp((s) => s.scope);
 
-  const toggle = (id: number, force?: boolean) =>
+  /** Opens/closes a folder (by id); remembered by path, which survives renaming a parent elsewhere less often than ids. */
+  const toggle = (id: string, force?: boolean) =>
     setOpen((prev) => {
+      const key = folders.data?.folders.find((f) => f.id === id)?.path ?? id;
       const next = new Set(prev);
-      if (force ?? !next.has(id)) next.add(id);
-      else next.delete(id);
+      if (force ?? !next.has(key)) next.add(key);
+      else next.delete(key);
       localStorage.setItem("immerse.openFolders", JSON.stringify([...next]));
       return next;
     });
 
   const refresh = () => void qc.invalidateQueries({ queryKey: ["folders"] });
-  const assign = async (albumId: string, folderId: number | null) => {
+  const assign = async (albumId: string, folderId: string | null) => {
     await api("/api/folders/assign", { method: "PUT", json: { albumIds: [albumId], folderId } });
     refresh();
   };
-  const moveFolder = async (id: number, parentId: number | null) => {
+  const moveFolder = async (id: string, parentId: string | null) => {
     await api(`/api/folders/${id}`, { method: "PATCH", json: { parentId } });
     refresh();
   };
 
   // Drag and drop: albums and folders onto a folder, or onto the section to take them out.
-  const dropProps = (target: number | null) => ({
+  const dropProps = (target: string | null) => ({
     onDragOver: (e: React.DragEvent) => {
       if (![...e.dataTransfer.types].some((t) => t === DRAG_ALBUM || t === DRAG_FOLDER)) return;
       e.preventDefault();
@@ -377,15 +381,16 @@ export function AlbumTree() {
       setDropOn(null);
       const album = e.dataTransfer.getData(DRAG_ALBUM);
       const folder = e.dataTransfer.getData(DRAG_FOLDER);
-      const run = album ? assign(album, target) : folder && Number(folder) !== target ? moveFolder(Number(folder), target) : null;
+      const run = album ? assign(album, target) : folder && folder !== target ? moveFolder(folder, target) : null;
       run?.then(() => target !== null && toggle(target, true)).catch((err: Error) => toast(err.message, "error"));
     },
   });
 
-  const albumItems = (a: Album, folderId: number | null): RowItem[] => [
+  const albumItems = (a: Album, folderId: string | null): RowItem[] => [
     { label: "In Ordner verschieben …", icon: <FolderInput />, onClick: () => setDialog({ kind: "moveAlbum", album: a, current: folderId }) },
   ];
   const folderItems = (n: FolderNode): RowItem[] => [
+    { label: "Alle Fotos im Ordner", icon: <Eye />, onClick: () => setState({ scope: { kind: "folder", id: n.id, name: n.name }, selection: [] }) },
     { label: "Neues Album hier …", icon: <BookImage />, onClick: () => setDialog({ kind: "newAlbum", folderId: n.id }) },
     { label: "Neuer Unterordner …", icon: <FolderPlus />, onClick: () => setDialog({ kind: "newFolder", parentId: n.id }) },
     { label: "Umbenennen …", icon: <Pencil />, onClick: () => setDialog({ kind: "rename", folder: n }) },
@@ -404,7 +409,7 @@ export function AlbumTree() {
     },
   ];
 
-  const albumRow = (a: Album, folderId: number | null, depth: number) => (
+  const albumRow = (a: Album, folderId: string | null, depth: number) => (
     <div key={a.id} draggable onDragStart={(e) => e.dataTransfer.setData(DRAG_ALBUM, a.id)}>
       <ScopeItem
         scope={{ kind: "album", id: a.id, name: a.name }}
@@ -419,14 +424,14 @@ export function AlbumTree() {
   );
 
   const folderRow = (n: FolderNode): ReactNode => {
-    const isOpen = open.has(n.id);
+    const isOpen = open.has(n.path);
     return (
       <div key={`f${n.id}`}>
         <div
           draggable
           onDragStart={(e) => {
             e.stopPropagation();
-            e.dataTransfer.setData(DRAG_FOLDER, String(n.id));
+            e.dataTransfer.setData(DRAG_FOLDER, n.id);
           }}
           {...dropProps(n.id)}
           onContextMenu={onMenu(() => [
@@ -438,6 +443,7 @@ export function AlbumTree() {
           className={cn(
             "group relative flex items-center rounded-lg text-muted transition hover:bg-surface-2 hover:text-fg",
             dropOn === n.id && "bg-accent-soft ring-1 ring-accent",
+            scope.kind === "folder" && scope.id === n.id && "bg-accent-soft text-fg",
           )}
         >
           <button
