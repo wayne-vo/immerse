@@ -129,7 +129,7 @@ export async function removeArea(
   w: number,
   h: number,
   mask: Uint8Array,
-  opt: { mat?: boolean; external?: { prompt?: string; kind?: string } } = {},
+  opt: { mat?: boolean; external?: { prompt?: string; kind?: string }; feather?: number } = {},
 ): Promise<Spot | null> {
   const bb = bounds(mask, w, 0, 0, w, h);
   if (!bb) return null;
@@ -144,10 +144,18 @@ export async function removeArea(
     thick = Math.max(2, 2 * maxOf(distance(m, bw, bh)));
   }
   // SAM masks come from a 1024 px image: their edge is a couple of those pixels off, so grow at least that much
-  const grow = Math.max(3, Math.round(thick * 0.08)) + Math.round((Math.max(w, h) / SEG_EDGE) * 2);
+  const samSlack = Math.round((Math.max(w, h) / SEG_EDGE) * 2);
+  const grow = Math.max(3, Math.round(thick * 0.08)) + samSlack;
+  // Soft edge: the model fills a wider area (`band` more), and the patch fades from the original into the fill
+  // across the outer `ramp` pixels of it, so no brush or mask outline shows. The object itself (plus the SAM
+  // slack) always stays fully replaced. feather 0..1, 0.5 = default.
+  const f = Math.min(1, Math.max(0, opt.feather ?? 0.5));
+  const band = Math.round(2 * f * grow);
+  const G = grow + band;
+  const ramp = Math.max(1, band + (grow - samSlack - 1) * Math.min(1, 2 * f));
   const margin = (t: number) => Math.round(Math.max(96, t * 2));
   // working region: object + grown fringe + the widest context any cell can ask for
-  const pad = grow + margin(thick + 2 * grow);
+  const pad = G + margin(thick + 2 * G);
   const rx0 = Math.max(0, bb[0] - pad);
   const ry0 = Math.max(0, bb[1] - pad);
   const rw = Math.min(w, bb[2] + pad + 1) - rx0;
@@ -155,7 +163,7 @@ export async function removeArea(
 
   const hard = new Uint8Array(rw * rh);
   for (let y = 0; y < rh; y++) for (let x = 0; x < rw; x++) hard[y * rw + x] = mask[(ry0 + y) * w + rx0 + x];
-  const grown = dilate(hard, rw, rh, grow);
+  const grown = dilate(hard, rw, rh, G);
   const dist = distance(grown, rw, rh);
   const orig = cropImage(data, w, rx0, ry0, rw, rh);
   const work = new ImageData(new Uint8ClampedArray(orig.data), rw, rh);
@@ -362,8 +370,13 @@ export async function removeArea(
     }
   }
 
-  // patch = result where the soft mask is set
-  const soft = blur(grown, rw, rh, Math.max(1, Math.round(grow / 2)));
+  // patch = result where the soft mask is set: smooth ramp from the edge of the filled area inwards
+  const soft = new Float32Array(rw * rh);
+  for (let i = 0; i < soft.length; i++) {
+    if (!grown[i]) continue;
+    const t = Math.min(1, Math.max(0, (dist[i] - 0.5) / ramp));
+    soft[i] = hard[i] ? 1 : t * t * (3 - 2 * t);
+  }
   let px0 = rw;
   let py0 = rh;
   let px1 = -1;

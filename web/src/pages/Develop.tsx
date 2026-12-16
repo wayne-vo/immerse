@@ -762,7 +762,7 @@ export function Develop() {
         W,
         H,
         mask,
-        useExt ? { external: { prompt: extPrompt, kind: ext?.kind } } : { mat: !!ai?.models?.includes("mat") },
+        useExt ? { external: { prompt: extPrompt, kind: ext?.kind }, feather: brush.feather } : { mat: !!ai?.models?.includes("mat"), feather: brush.feather },
       );
       if (useExt) {
         void refetchExt();
@@ -797,7 +797,7 @@ export function Develop() {
         for (let yy = Math.max(0, Math.floor(cy - rp)); yy <= Math.min(H - 1, Math.ceil(cy + rp)); yy++)
           for (let xx = Math.max(0, Math.floor(cx - rp)); xx <= Math.min(W - 1, Math.ceil(cx + rp)); xx++)
             if ((xx - cx) ** 2 + (yy - cy) ** 2 <= rp * rp) mask[yy * W + xx] = 1;
-        const spot = await removeArea(data, W, H, mask);
+        const spot = await removeArea(data, W, H, mask, { feather: brush.feather });
         if (!spot) continue;
         local.set(spot.patch!, await loadPatch(spot.patch!));
         applySpots(data, W, H, [spot], local);
@@ -931,7 +931,7 @@ export function Develop() {
           def={12}
         />
       </div>
-      <div className={cn("w-36", (brush.mode === "ai" || (brush.mode === "remove" && quickAi && ai?.available)) && "hidden")}>
+      <div className="w-36">
         <Slider
           label="Weiche Kante"
           value={Math.round(brush.feather * 100)}
@@ -939,9 +939,11 @@ export function Develop() {
           max={100}
           onChange={(v) => {
             setBrush({ ...brush, feather: v / 100 });
-            if (selSpot >= 0) setR({ ...r, spots: r.spots.map((s, i) => (i === selSpot ? { ...s, feather: v / 100 } : s)) });
+            // AI spots have their soft edge baked into the patch: the slider only affects the next removal
+            if (selSpot >= 0 && r.spots[selSpot]?.mode !== "ai")
+              setR({ ...r, spots: r.spots.map((s, i) => (i === selSpot ? { ...s, feather: v / 100 } : s)) });
           }}
-          onCommit={() => selSpot >= 0 && commit("Weiche Kante")}
+          onCommit={() => selSpot >= 0 && r.spots[selSpot]?.mode !== "ai" && commit("Weiche Kante")}
           def={50}
         />
       </div>
