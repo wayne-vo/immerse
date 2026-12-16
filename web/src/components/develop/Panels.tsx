@@ -1,6 +1,7 @@
 import { useState } from "react";
+import type { LensInfo } from "../../lib/api";
 import { DEF, HSL_BANDS, type Full } from "../../lib/engine/recipe";
-import { cn, Section, Slider } from "../ui";
+import { cn, Section, Slider, Toggle } from "../ui";
 import { CurveEditor } from "./CurveEditor";
 
 export interface EditApi {
@@ -163,6 +164,77 @@ export function DetailPanel({ r, set, commit, bare }: EditApi) {
       {d("noise", "Luminanz", 0, 100, 1, "Rauschen")}
       {d("colorNoise", "Farbe", 0, 100, 1, "Rauschen")}
       <p className="mt-1 text-[11px] text-subtle">Schärfen und Entrauschen wirken in voller Größe am stärksten – zum Beurteilen auf 1:1 zoomen.</p>
+    </Section>
+  );
+}
+
+/** Lens corrections: Lensfun profile from the EXIF data (or picked by hand) plus manual sliders. */
+export function LensPanel({ r, set, commit, bare, info, jpeg }: EditApi & { info?: LensInfo; jpeg?: boolean }) {
+  const l = r.lens;
+  const put = (p: Partial<Full["lens"]>) => ({ ...r, lens: { ...l, ...p } });
+  const s = (k: "dist" | "vig" | "mDist" | "mVig" | "caR" | "caB", label: string, min: number, max: number, track?: string) => (
+    <Slider
+      label={label}
+      value={l[k]}
+      min={min}
+      max={max}
+      def={DEF.lens[k]}
+      track={track}
+      onChange={(v) => set(put({ [k]: v }))}
+      onCommit={(v) => commit(`Objektiv ${label} ${v}`, put({ [k]: v }))}
+    />
+  );
+  const p = info?.profile;
+  return (
+    <Section title="Objektivkorrektur" id="lens" defaultOpen={false} bare={bare}>
+      <div className={SUB}>Profil</div>
+      <div className="py-1">
+        <Toggle checked={l.profile} onChange={(v) => commit(v ? "Objektivprofil an" : "Objektivprofil aus", put({ profile: v }))} label="Profilkorrektur aktivieren" />
+      </div>
+      {l.profile && (
+        <>
+          <p className="mt-1 text-[11.5px] text-subtle touch:text-[13px]">
+            {!info
+              ? "Suche Profil …"
+              : p
+                ? `Profil: ${p.name}`
+                : info.exif.lens
+                  ? `Kein Profil für „${info.exif.lens}“ – Objektiv unten wählen oder manuell korrigieren.`
+                  : "Das Foto nennt kein Objektiv – unten wählen oder manuell korrigieren."}
+          </p>
+          {info && info.choices.length > 0 && (
+            <select
+              className="mt-1.5 h-8 w-full rounded-lg border border-line bg-surface-2 px-2 text-[12px] touch:h-10 touch:text-[15px]"
+              value={l.name ?? ""}
+              onChange={(e) => commit("Objektiv gewählt", put({ name: e.target.value || undefined }))}
+            >
+              <option value="">Automatisch (aus den Fotodaten)</option>
+              {info.choices.map((n) => (
+                <option key={n} value={n}>
+                  {n}
+                </option>
+              ))}
+            </select>
+          )}
+          {p && (
+            <div className="mt-2">
+              {p.dist && s("dist", "Verzeichnung", 0, 200)}
+              {p.vig && s("vig", "Vignettierung", 0, 200)}
+              {p.tcaR && (
+                <div className="py-1.5">
+                  <Toggle checked={l.ca} onChange={(v) => commit(v ? "Farbsäume entfernen an" : "Farbsäume entfernen aus", put({ ca: v }))} label="Farbsäume entfernen" />
+                </div>
+              )}
+            </div>
+          )}
+          {jpeg && <p className="mt-1 text-[11px] text-subtle touch:text-[12.5px]">JPEG/HEIC: die Kamera hat meist schon korrigiert – Profil nur bei Bedarf.</p>}
+        </>
+      )}
+      <div className={cn(SUB, "mt-3")}>Manuell</div>
+      {s("mDist", "Verzeichnung", -100, 100)}
+      {s("mVig", "Vignettierung", -100, 100)}
+      {s("caR", "Farbsaum Rot/Cyan", -100, 100, "linear-gradient(90deg,#3fe0e0,#d9d9d9,#ff4d4d)")}
+      {s("caB", "Farbsaum Blau/Gelb", -100, 100, "linear-gradient(90deg,#ffe14d,#d9d9d9,#4d7bff)")}
     </Section>
   );
 }

@@ -40,6 +40,23 @@ export interface Geo {
   aspect?: number;
 }
 
+/** Lens corrections (see engine/lens.ts). Amounts of the profile in %, manual sliders −100…100. */
+export interface LensCorr {
+  /** use the Lensfun profile of the lens */
+  profile: boolean;
+  /** Lensfun lens chosen by hand (otherwise from the EXIF data) */
+  name?: string;
+  dist: number;
+  vig: number;
+  /** remove colour fringes with the profile */
+  ca: boolean;
+  mDist: number;
+  mVig: number;
+  /** manual fringe correction red/cyan and blue/yellow */
+  caR: number;
+  caB: number;
+}
+
 export interface Recipe {
   wb?: { temp: number; tint: number };
   basic?: {
@@ -59,11 +76,12 @@ export interface Recipe {
   hsl?: { hue: number[]; sat: number[]; lum: number[] };
   detail?: { sharpen: number; radius: number; detail: number; noise?: number; colorNoise?: number };
   effects?: { vignette: number; midpoint: number; grain: number };
+  lens?: LensCorr;
   geo?: Geo;
   spots?: Spot[];
 }
 
-export const GROUPS = ["wb", "basic", "curve", "hsl", "detail", "effects", "geo", "spots"] as const;
+export const GROUPS = ["wb", "basic", "curve", "hsl", "detail", "lens", "effects", "geo", "spots"] as const;
 export type Group = (typeof GROUPS)[number];
 
 export const GROUP_LABEL: Record<Group, string> = {
@@ -72,6 +90,7 @@ export const GROUP_LABEL: Record<Group, string> = {
   curve: "Gradationskurve",
   hsl: "HSL / Farbe",
   detail: "Details (Schärfen, Rauschen)",
+  lens: "Objektivkorrektur",
   effects: "Effekte",
   geo: "Zuschnitt & Ausrichtung",
   spots: "Bereichsreparatur",
@@ -104,6 +123,7 @@ export const DEF = {
   hsl: { hue: [0, 0, 0, 0, 0, 0, 0, 0], sat: [0, 0, 0, 0, 0, 0, 0, 0], lum: [0, 0, 0, 0, 0, 0, 0, 0] },
   detail: { sharpen: 40, radius: 1, detail: 25, noise: 0, colorNoise: 0 },
   effects: { vignette: 0, midpoint: 50, grain: 0 },
+  lens: { profile: false, dist: 100, vig: 100, ca: true, mDist: 0, mVig: 0, caR: 0, caB: 0 } as LensCorr,
   geo: { rot: 0, flip: false, angle: 0, crop: null } as Geo,
   spots: [] as Spot[],
 } satisfies Required<Recipe>;
@@ -124,6 +144,7 @@ export function full(r: Recipe | null | undefined): Full {
     },
     detail: { ...DEF.detail, ...o.detail },
     effects: { ...DEF.effects, ...o.effects },
+    lens: { ...DEF.lens, ...o.lens },
     geo: { ...DEF.geo, ...o.geo },
     spots: o.spots ?? [],
   };

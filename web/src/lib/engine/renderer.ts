@@ -7,13 +7,16 @@
  *  pass 1  colour and tone in source space: white balance, exposure, highlight roll-off, base curve,
  *          dehaze, whites/blacks, highlights/shadows, contrast, texture/clarity, tone curve, HSL,
  *          vibrance/saturation → display-referred sRGB in a float texture (with mipmaps)
- *  pass 2  geometry (crop/rotate/straighten via one affine matrix), noise reduction, sharpening, vignette, grain
+ *          (lens vignetting is corrected first, on the linear data)
+ *  pass 2  geometry (crop/rotate/straighten via one affine matrix, then lens distortion and colour
+ *          fringes), noise reduction, sharpening, vignette, grain
  *
  * Every radius is relative to the image size, so the preview (smaller proxy) and the full-size export
  * look the same.
  */
 import { curveLut } from "./curve";
 import { outputSize, outputToSource, type Affine } from "./geo";
+import { lensParams, makeMapper, type LensParams, type LensProfile } from "./lens";
 import { HSL_BANDS, type Full } from "./recipe";
 import type { Source } from "./source";
 
@@ -53,6 +56,10 @@ uniform vec3 wbMul;
 uniform float uBaseGain;
 uniform float uExp, uCon, uHigh, uShad, uWhite, uBlack, uTex, uClar, uDehaze, uVib, uSat, uBase;
 uniform float hueC[8], hueW[8], hHue[8], hSat[8], hLum[8];
+uniform bool vigOn;        // lens vignetting correction
+uniform vec3 vigK;
+uniform float vigAmt, vigMan;
+uniform vec2 srcPx;
 out vec4 o;
 
 const vec3 LW = vec3(0.2126, 0.7152, 0.0722);
@@ -111,6 +118,14 @@ void main() {
 
   float gain = exp2(uExp);
   float wbl = luma(wbMul);
+  // lens vignetting: brighten towards the corners (r = 1 at the corner); smooth, so it also applies
+  // to the local averages below
+  if (vigOn) {
+    vec2 q = (uv - 0.5) * srcPx;
+    float r2 = dot(q, q) / (0.25 * dot(srcPx, srcPx));
+    float v = 1.0 + r2 * (vigK.x + r2 * (vigK.y + r2 * vigK.z));
+    gain *= pow(1.0 / max(v, 0.05), vigAmt) * exp2(vigMan * r2);
+  }
   c *= wbMul * gain;
 
   // local averages (luminance), same white balance/exposure applied
@@ -216,22 +231,54 @@ uniform float sharpAmt, sharpPx, sharpThr;
 uniform float nrLum, nrCol, nrPx;   // noise reduction: luminance / colour amount 0..1, step in source px
 uniform float vigAmt, vigMid, grainAmt, grainScale;
 uniform vec3 bg;
+uniform bool distOn, caOn;   // lens distortion, colour fringes
+uniform float dP[5];
+uniform float lensZoom;
+uniform vec3 caR, caB;
 out vec4 o;
 
 float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+
+// colour fringes: red and blue are read at a slightly different radius than green
+float fR = 1.0, fB = 1.0;
+vec3 tap(vec2 q) {
+  vec3 g = texture(img, q).rgb;
+  if (!caOn) return g;
+  return vec3(texture(img, 0.5 + (q - 0.5) * fR).r, g.g, texture(img, 0.5 + (q - 0.5) * fB).b);
+}
+vec3 tap0(vec2 q) {
+  vec3 g = textureLod(img, q, 0.0).rgb;
+  if (!caOn) return g;
+  return vec3(textureLod(img, 0.5 + (q - 0.5) * fR, 0.0).r, g.g, textureLod(img, 0.5 + (q - 0.5) * fB, 0.0).b);
+}
 
 void main() {
   vec2 ov = vec2(uv.x, 1.0 - uv.y);   // output, y down
   vec2 s = (geo * vec3(ov, 1.0)).xy;   // source uv, y down
   if (s.x < 0.0 || s.y < 0.0 || s.x > 1.0 || s.y > 1.0) { o = vec4(bg, 1.0); return; }
   vec2 t = vec2(s.x, s.y);
-  vec3 c = texture(img, t).rgb;
+  // lens: s is a position in the corrected image, t the one in the original
+  vec2 sp = 1.0 / srcTexel;
+  float hd = 0.5 * length(sp);
+  if (distOn) {
+    vec2 q = (s - 0.5) * sp * lensZoom;
+    float r = length(q) / hd;
+    float f = dP[0] + r * (dP[1] + r * (dP[2] + r * (dP[3] + r * dP[4])));
+    t = 0.5 + q * f / sp;
+    if (t.x < 0.0 || t.y < 0.0 || t.x > 1.0 || t.y > 1.0) { o = vec4(bg, 1.0); return; }
+  }
+  if (caOn) {
+    float r = length((t - 0.5) * sp) / hd;
+    fR = caR.x + r * (caR.y + r * caR.z);
+    fB = caB.x + r * (caB.y + r * caB.z);
+  }
+  vec3 c = tap(t);
 
   // Noise reduction: edge-preserving (bilateral) average over a 5x5 grid. Luminance uses a tight
   // brightness tolerance, colour averages only the chroma over a wider grid, stopped at luminance edges.
   if (nrLum > 0.0 || nrCol > 0.0) {
     const vec3 W = vec3(0.2126, 0.7152, 0.0722);
-    vec3 c0 = textureLod(img, t, 0.0).rgb;
+    vec3 c0 = tap0(t);
     float l0 = dot(c0, W);
     float sl = 0.006 + nrLum * 0.07;           // brightness tolerance
     float lsum = 0.0, lw = 0.0;
@@ -241,13 +288,13 @@ void main() {
         vec2 o = vec2(float(x), float(y));
         float sp = exp(-dot(o, o) / 4.5);
         if (nrLum > 0.0) {
-          vec3 q = textureLod(img, t + o * srcTexel * nrPx, 0.0).rgb;
+          vec3 q = tap0(t + o * srcTexel * nrPx);
           float d = dot(q, W) - l0;
           float w = sp * exp(-d * d / (2.0 * sl * sl));
           lsum += dot(q, W) * w; lw += w;
         }
         if (nrCol > 0.0) {
-          vec3 q = textureLod(img, t + o * srcTexel * nrPx * 2.5, 0.0).rgb;
+          vec3 q = tap0(t + o * srcTexel * nrPx * 2.5);
           float d = dot(q, W) - l0;
           float w = sp * exp(-d * d / 0.02);
           csum += (q - dot(q, W)) * w; cw += w;
@@ -262,9 +309,9 @@ void main() {
 
   if (sharpAmt > 0.0 && sharpPx > 0.25) {
     vec2 r = srcTexel * sharpPx;
-    vec3 c0 = textureLod(img, t, 0.0).rgb;
-    vec3 b = (textureLod(img, t + vec2(r.x, 0.0), 0.0).rgb + textureLod(img, t - vec2(r.x, 0.0), 0.0).rgb
-            + textureLod(img, t + vec2(0.0, r.y), 0.0).rgb + textureLod(img, t - vec2(0.0, r.y), 0.0).rgb) * 0.25;
+    vec3 c0 = tap0(t);
+    vec3 b = (tap0(t + vec2(r.x, 0.0)) + tap0(t - vec2(r.x, 0.0))
+            + tap0(t + vec2(0.0, r.y)) + tap0(t - vec2(0.0, r.y))) * 0.25;
     vec3 d = c0 - b;
     // with noise reduction, keep the sharpening from bringing the noise back
     float thr = sharpThr + nrLum * 0.03;
@@ -352,6 +399,7 @@ export class Renderer {
   private src: Source | null = null;
   private lutKey = "";
   private colorKey = "";
+  private lens: LensProfile | null = null;
   readonly maxTexture: number;
 
   constructor(readonly canvas: HTMLCanvasElement | OffscreenCanvas) {
@@ -414,6 +462,17 @@ export class Renderer {
     return this.src;
   }
 
+  /** Lensfun profile of the current photo (used when the recipe turns the profile on). */
+  setLens(p: LensProfile | null) {
+    if (JSON.stringify(p) === JSON.stringify(this.lens)) return;
+    this.lens = p;
+    this.colorKey = "";
+  }
+
+  lensParams(r: Full, before = false): LensParams | null {
+    return this.src ? lensParams(r.lens, this.lens, this.src.w, this.src.h, before) : null;
+  }
+
   /** Uploads source pixels (linear RGB floats, spots already applied) and builds the pyramid. */
   setSource(src: Source, data: Float32Array = src.data) {
     const gl = this.gl;
@@ -473,7 +532,8 @@ export class Renderer {
 
   private colorPass(r: Full, before: boolean) {
     const gl = this.gl;
-    const key = JSON.stringify([before, r.wb, r.basic, r.curve, r.hsl, this.src?.kind]);
+    const lp = this.lensParams(r, before);
+    const key = JSON.stringify([before, r.wb, r.basic, r.curve, r.hsl, this.src?.kind, lp?.vig]);
     if (key === this.colorKey) return;
     this.colorKey = key;
 
@@ -536,6 +596,12 @@ export class Renderer {
     gl.uniform1fv(P.u("hHue"), r.hsl.hue.map((v) => v / 100));
     gl.uniform1fv(P.u("hSat"), r.hsl.sat.map((v) => v / 100));
     gl.uniform1fv(P.u("hLum"), r.hsl.lum.map((v) => v / 100));
+    const v = lp?.vig;
+    gl.uniform1i(P.u("vigOn"), v ? 1 : 0);
+    gl.uniform3f(P.u("vigK"), v?.k[0] ?? 0, v?.k[1] ?? 0, v?.k[2] ?? 0);
+    gl.uniform1f(P.u("vigAmt"), v?.amt ?? 0);
+    gl.uniform1f(P.u("vigMan"), v?.manual ?? 0);
+    gl.uniform2f(P.u("srcPx"), this.src!.w, this.src!.h);
     this.draw();
     gl.bindTexture(gl.TEXTURE_2D, t.tex);
     gl.generateMipmap(gl.TEXTURE_2D);
@@ -544,6 +610,11 @@ export class Renderer {
   /** Output → source matrix for the current source (normalised coordinates). */
   matrix(r: Full, frame = false): Affine {
     return outputToSource(r.geo, this.src!.w, this.src!.h, !frame);
+  }
+
+  /** Output ↔ original source positions including the lens distortion, for overlays. */
+  mapper(r: Full, frame = false) {
+    return makeMapper(this.matrix(r, frame), this.lensParams(r), this.src!.w, this.src!.h);
   }
 
   /** Aspect-correct output size (in source pixels). */
@@ -585,6 +656,13 @@ export class Renderer {
     // grain size ~1.6 full-res pixels, in this render's pixels
     const outFull = outputSize(r.geo, this.src.w, this.src.h, !opt.frame);
     gl.uniform1f(P.u("grainScale"), Math.max(1, ((1.6 * opt.width) / outFull.w) * scale));
+    const lp = this.lensParams(r, before);
+    gl.uniform1i(P.u("distOn"), lp?.dist ? 1 : 0);
+    gl.uniform1fv(P.u("dP"), lp?.dist ?? [1, 0, 0, 0, 0]);
+    gl.uniform1f(P.u("lensZoom"), lp?.zoom ?? 1);
+    gl.uniform1i(P.u("caOn"), lp?.ca ? 1 : 0);
+    gl.uniform3fv(P.u("caR"), lp?.ca?.r ?? [1, 0, 0]);
+    gl.uniform3fv(P.u("caB"), lp?.ca?.b ?? [1, 0, 0]);
     const bg = opt.background ?? [0.078, 0.086, 0.106];
     gl.uniform3f(P.u("bg"), bg[0], bg[1], bg[2]);
     this.draw();

@@ -29,10 +29,11 @@ import {
   Sparkles,
   Brush,
   Pointer,
+  Focus,
 } from "lucide-react";
 import { aiStatus, extLeft, extStatus, lastExternal, loadPatch, loadPatches, maskUrl, removeArea, segment, strokeMask, type Patch } from "../lib/ai";
 import { AiOverlay, type AiStroke } from "../components/develop/AiOverlay";
-import { api, saveRecipe, thumbUploaded, thumbUrl, type AssetInfo } from "../lib/api";
+import { api, lensFor, saveRecipe, thumbUploaded, thumbUrl, type AssetInfo } from "../lib/api";
 import { applyToMany, copySettings, DEFAULT_COPY_GROUPS, fetchRecipes, pasteSettings } from "../lib/actions";
 import { autoSource, applySpots } from "../lib/engine/heal";
 import { compact, DEF, full, GROUPS, isEdited, type Full, type Geo, type Spot } from "../lib/engine/recipe";
@@ -43,7 +44,7 @@ import { BulkSection, PresetList, presetGroups } from "../components/QuickPanel"
 import { Thumb } from "../components/Thumb";
 import { Button, cn, IconButton, Section, Slider, toast } from "../components/ui";
 import { Histogram, type Hist } from "../components/develop/Histogram";
-import { BasicPanel, ColorBody, CurvePanel, DetailPanel, EffectsBody, EffectsPanel, HslPanel, LightBody } from "../components/develop/Panels";
+import { BasicPanel, ColorBody, CurvePanel, DetailPanel, EffectsBody, EffectsPanel, HslPanel, LensPanel, LightBody } from "../components/develop/Panels";
 import { useLayout } from "../lib/layout";
 import { CropOverlay, cropForAspect, fitCrop } from "../components/develop/CropOverlay";
 import { HealOverlay } from "../components/develop/HealOverlay";
@@ -70,7 +71,7 @@ const ASPECTS: [string, number][] = [
   ["16 : 9", 16 / 9],
 ];
 
-type Panel = "edit" | "presets" | "crop" | "heal" | "history" | "more" | "light" | "color" | "effects" | "detail";
+type Panel = "edit" | "presets" | "crop" | "heal" | "history" | "more" | "light" | "color" | "effects" | "detail" | "lens";
 
 const MODE_LABEL: Record<Spot["mode"], string> = { remove: "Entfernen", heal: "Reparieren", clone: "Kopieren", ai: "KI" };
 
@@ -148,6 +149,15 @@ export function Develop() {
   }, [tool, layout]);
 
   const { data: info } = useQuery({ queryKey: ["info", id], queryFn: () => api<AssetInfo>(`/api/assets/${id}/info`), enabled: !!id });
+  const { data: lensInfo } = useQuery({
+    queryKey: ["lens", id, r.lens.name ?? ""],
+    queryFn: () => lensFor(id!, r.lens.name),
+    enabled: !!id,
+    staleTime: Infinity,
+  });
+  const lensProfile = lensInfo?.profile ?? null;
+  // overlays map positions through the renderer in this render already
+  renRef.current?.setLens(lensProfile);
 
   // ---- engine ---------------------------------------------------------------------------
   useEffect(() => {
@@ -415,6 +425,7 @@ export function Develop() {
       const bw = Math.min(Math.round(css.w * dpr * renderZ), out!.w);
       const bh = Math.max(1, Math.round((bw * css.h) / css.w));
       try {
+        ren.setLens(lensProfile);
         ren.render(r, { width: bw, height: bh, before, frame, fullLong: Math.max(info?.width ?? src.w * 2, info?.height ?? src.h * 2, src.w, src.h) });
       } catch (e) {
         setEngineError((e as Error).message);
@@ -423,7 +434,7 @@ export function Develop() {
       histTimer.current = window.setTimeout(() => setHist(ren.histogram()), 120);
     });
     return () => cancelAnimationFrame(raf);
-  }, [r, before, frame, css?.w, css?.h, src, spotsKey, info, dpr, out, renderZ]);
+  }, [r, before, frame, css?.w, css?.h, src, spotsKey, info, dpr, out, renderZ, lensProfile]);
 
   // thumbnail after edits (not in crop mode / before view)
   const lastSaved = useRef("");
@@ -555,6 +566,7 @@ export function Develop() {
     );
 
   const api_ = { r, set: setR, commit };
+  const lensPanel = (bare: boolean) => <LensPanel {...api_} bare={bare} info={lensInfo} jpeg={src?.kind === "image"} />;
   const W = src?.w ?? 1;
   const H = src?.h ?? 1;
 
@@ -974,7 +986,7 @@ export function Develop() {
           {tool === "crop" && src && <CropOverlay geo={r.geo} W={W} H={H} onChange={(g) => setGeo(g)} onCommit={(g) => setGeo(g, "Freistellen")} />}
           {tool === "heal" && brush.mode === "ai" && src && renRef.current && out && (
             <AiOverlay
-              matrix={renRef.current.matrix(r)}
+              map={renRef.current.mapper(r)}
               srcW={W}
               srcH={H}
               outW={out.w}
@@ -993,7 +1005,7 @@ export function Develop() {
             <HealOverlay
               spots={r.spots}
               selected={selSpot}
-              matrix={renRef.current.matrix(r)}
+              map={renRef.current.mapper(r)}
               srcW={W}
               srcH={H}
               outW={out.w}
@@ -1091,6 +1103,7 @@ export function Develop() {
       <CurvePanel {...api_} />
       <HslPanel {...api_} />
       <DetailPanel {...api_} />
+      {lensPanel(false)}
       <EffectsPanel {...api_} />
       <div className="flex gap-2 p-3">
         <Button size="sm" className="flex-1" disabled={idx <= 0} onClick={() => void previous()} title="Einstellungen des vorherigen Fotos übernehmen">
@@ -1196,6 +1209,8 @@ export function Develop() {
           return <EffectsBody {...api_} />;
         case "detail":
           return <DetailPanel {...api_} bare />;
+        case "lens":
+          return lensPanel(true);
         case "presets":
           return presets;
         case "history":
@@ -1226,6 +1241,9 @@ export function Develop() {
               </TouchGroup>
               <TouchGroup id="detail" title="Details" icon={<Triangle className="size-5" />}>
                 <DetailPanel {...api_} bare />
+              </TouchGroup>
+              <TouchGroup id="lens" title="Optik" icon={<Focus className="size-5" />}>
+                {lensPanel(true)}
               </TouchGroup>
               {resetRow}
             </>
@@ -1295,6 +1313,7 @@ export function Develop() {
         ["color", "Farbe", <Thermometer key="c" className="size-5" />],
         ["effects", "Effekte", <Aperture key="e" className="size-5" />],
         ["detail", "Details", <Triangle key="d" className="size-5" />],
+        ["lens", "Optik", <Focus key="o" className="size-5" />],
         ["crop", "Freistellen", <Crop key="cr" className="size-5" />],
         ["heal", "Reparieren", <Bandage key="h" className="size-5" />],
         ["history", "Verlauf", <History key="hi" className="size-5" />],

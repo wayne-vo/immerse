@@ -1,3 +1,4 @@
+import type { LensProfile } from "./engine/lens";
 import type { Recipe } from "./engine/recipe";
 
 export class ApiError extends Error {
@@ -54,6 +55,18 @@ export interface AssetInfo extends LibAsset {
   focalLength: number | null;
   immichLink: string | null;
 }
+
+export interface LensInfo {
+  exif: { lens: string | null; camera: string | null; focal: number | null; fNumber: number | null };
+  cropFactor: number | null;
+  profile: LensProfile | null;
+  /** Lensfun lenses for the camera's mount, to pick by hand */
+  choices: string[];
+}
+
+/** Lensfun profile for a photo (from its EXIF data, or the lens picked by hand). */
+export const lensFor = (id: string, name?: string) =>
+  api<LensInfo>(`/api/assets/${id}/lens${name ? `?name=${encodeURIComponent(name)}` : ""}`);
 
 export interface Album {
   id: string;
