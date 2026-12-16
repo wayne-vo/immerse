@@ -24,6 +24,7 @@ export function HealOverlay({
   pan = { x: 0, y: 0 },
   blocked,
   layer,
+  marked,
   onAdd,
   onSelect,
   onMove,
@@ -47,6 +48,8 @@ export function HealOverlay({
   blocked?: (since: number) => boolean;
   /** untransformed element over the photo area that receives the drawing */
   layer?: HTMLElement | null;
+  /** circles waiting for "Alle entfernen" (source normalised centre, radius relative to the long edge) */
+  marked?: { x: number; y: number; r: number }[];
   onAdd: (x: number, y: number) => void;
   onSelect: (i: number) => void;
   onMove: (i: number, sx: number, sy: number, which: "src" | "dst") => void;
@@ -161,6 +164,16 @@ export function HealOverlay({
                     <circle cx={d.x} cy={d.y} r={r} fill="none" stroke={sel ? "#ffd60a" : "white"} strokeWidth={sel ? 1.8 : 1.1} />
                   </g>
                 )
+              );
+            })}
+            {marked?.map((c, i) => {
+              const d = onLayer(c.x, c.y);
+              const rr = c.r * long * pxPerSrc * k;
+              return (
+                <g key={`m${i}`}>
+                  <circle cx={d.x} cy={d.y} r={rr} fill="rgba(255,255,255,0.10)" stroke="black" strokeOpacity={0.45} strokeWidth={3} />
+                  <circle cx={d.x} cy={d.y} r={rr} fill="none" stroke="white" strokeWidth={1.4} strokeDasharray="5 4" />
+                </g>
               );
             })}
             {hover && lb && !drag.current && (
