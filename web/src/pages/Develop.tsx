@@ -5,7 +5,7 @@ import {
   ArrowLeft,
   ChevronLeft,
   ChevronRight,
-  Ellipsis,
+  Send,
   GalleryHorizontal,
   History,
   Layers,
@@ -47,7 +47,7 @@ import { compact, DEF, full, GROUPS, isEdited, type Full, type Geo, type Spot } 
 import { Renderer } from "../lib/engine/renderer";
 import { loadSource, type Source } from "../lib/engine/source";
 import { getState, selectClick, setState, targets, useApp, visibleAssets } from "../lib/store";
-import { BulkSection, PresetList, presetGroups } from "../components/QuickPanel";
+import { BulkSection, FinalizeSection, PresetList, TransferSection, presetGroups } from "../components/QuickPanel";
 import { Thumb } from "../components/Thumb";
 import { setFlag, setRating, undoAction } from "../lib/cull";
 import { Button, cn, IconButton, Section, Slider, toast } from "../components/ui";
@@ -1341,9 +1341,10 @@ export function Develop() {
     );
     const more = (
       <>
-        {histogram}
-        <BulkSection getCurrentRecipe={async () => compact(rRef.current)} />
-        {resetRow}
+        <FinalizeSection bare />
+        <div className="px-4 pt-3 text-[13px] font-semibold">Einstellungen übertragen</div>
+        <TransferSection bare getCurrentRecipe={async () => compact(rRef.current)} />
+        <div className="border-t border-line">{resetRow}</div>
       </>
     );
     const body = (p: Panel | null) => {
@@ -1461,7 +1462,7 @@ export function Develop() {
         ["crop", "Freistellen", <Crop key="c" className="size-[22px]" />],
         ["heal", "Reparieren", <Bandage key="h" className="size-[22px]" />],
         ["history", "Verlauf", <History key="hi" className="size-[22px]" />],
-        ["more", "Mehr", <Ellipsis key="m" className="size-[22px]" />],
+        ["more", "Finalisieren", <Send key="m" className="size-[22px]" />],
       ];
       const pickCat = (c: PhoneCat) => {
         if (c === phoneCat) return setPhoneSheet(!phoneSheet);
@@ -1523,7 +1524,7 @@ export function Develop() {
       ["crop", "Freistellen", <Crop key="c" className="size-[22px]" />],
       ["heal", "Reparieren", <Bandage key="h" className="size-[22px]" />],
       ["history", "Verlauf", <History key="hi" className="size-[22px]" />],
-      ["more", "Mehr", <Ellipsis key="m" className="size-[22px]" />],
+      ["more", "Finalisieren", <Send key="m" className="size-[22px]" />],
     ];
     return (
       <div className="flex h-full flex-col">

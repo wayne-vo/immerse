@@ -7,7 +7,7 @@
   Lightroom fürs iPad) und phone (Schublade + untere Werkzeugleiste). Touch-Größen per Tailwind-Variante `touch:`
   (pointer: coarse); Änderungen an Reglern/Panels in allen drei Layouts prüfen (Playwright „iPad Pro 11 landscape“,
   „iPhone 15 Pro“). Telefon im Entwickeln wie Lightroom Mobile: feste untere Leiste (Bearbeiten, Presets, Freistellen,
-  Reparieren, Verlauf, Mehr); „Bearbeiten“ zeigt darüber eine Kategorie-Zeile (Auto, Licht, Farbe, Effekte, Details,
+  Reparieren, Verlauf, Finalisieren); „Bearbeiten“ zeigt darüber eine Kategorie-Zeile (Auto, Licht, Farbe, Effekte, Details,
   Optik) und die Regler nur einer Kategorie (`phoneCat`, aktive nochmal antippen = einklappen).
 - Zoom im Entwickeln: CSS-Transform (`zv` = Faktor zu „Einpassen“ + Verschiebung) auf der Fotobox, Canvas rendert in
   Zweierpotenzen mit (`renderZ`, max. Quellauflösung). Overlays darin rechnen über `getBoundingClientRect` zurück und
@@ -76,6 +76,9 @@
   in den schärfsten Kacheln, 1024 px), gespeichert in `asset_marks.sharp`. Serien = gleiche Kamera, ≤ 3 s Abstand, getrennt
   bei anderem Bildinhalt (16×16-Signatur + Farbigkeit in `asset_marks.sig`, `sigDistance` > 0,3; s/w ≠ Farbe);
   „unscharf?“ relativ zum Schärfsten der Serie (< 60 %), sonst absolut (`BLUR_ABS`). Abgelehnte → Immich-Papierkorb.
+- Finalisieren: `openFinalize(ids)` öffnet den Dialog von überall (`FinalizeHost` in `App.tsx`), auch über das Foto-Kontextmenü.
+  Seitenleiste: Abschnitte „Einstellungen übertragen“ (`TransferSection`) und „Finalisieren“ (`FinalizeSection`); auf
+  iPad/iPhone heißt der Tab „Finalisieren“ (früher „Mehr“). Auswahl mit ⌘/Strg/Umschalt auch im Touch-Layout (iPad-Tastatur).
 - Kontextmenü überall (`components/Menu.tsx`): `MenuHost` (in `main.tsx`) schluckt jeden Rechtsklick, den keine
   Komponente behandelt – nie das Browser-/iOS-Menü („Schreibtools“). Bereiche geben Einträge per `onMenu(() => [...])`
   bzw. `openMenu`, Touch per `useLongPress` (nicht im Entwickeln: dort zeigt Gedrückthalten das Original). Fotos:
