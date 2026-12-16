@@ -18,6 +18,9 @@
 - Volle Auflösung: Entwickeln lädt zuerst die Bearbeitungskopie (`PREVIEW_EDGE` 3200, RAW halb), beim Zoomen über
   1:1 oder im Werkzeug Reparieren lädt es `size=full` im Hintergrund nach (`FULL_EDGE` je Layout: Telefon 4096,
   Tablet 6144) und tauscht die Quelle, sobald keine KI-Auswahl offen ist. Doppeltippen/„1:1“ = Pixel des Originals.
+  Nachbarfotos lädt `lib/engine/prefetch.ts` vor (Bearbeitungskopie + Rezept, Fahrtrichtung zuerst, Desktop/iPad ±2,
+  Telefon ±1, Speicherdeckel je Layout); Develop zeigt sie ohne Laden an und prüft das Rezept danach still. Gespeicherte
+  Rezepte meldet `rememberRecipe`, `immerse:recipes-changed` verwirft den Zwischenstand.
 - Bereichsreparatur-Modi (`heal.ts`): remove (Standard, „Entfernen“: Füllung aus dem Ring + nur Feinstruktur der
   Quelle, ganzzahliger Versatz), heal, clone, ai. Bestehende Modi nicht verändern (gespeicherte Rezepte).
   „Entfernen“ hat den Schalter Normal/KI: KI sammelt angetippte Kreise (`aiQueue`, gestrichelt) und füllt sie mit „Alle entfernen“ nacheinander per LaMa (`aiCircles`, je ein Spot `mode:"ai"`, ein Rückgängig-Schritt).
