@@ -111,6 +111,9 @@ export interface MaskAdj {
   dehaze: number;
   saturation: number;
   sharpness: number;
+  /** own sharpening radius (full-res px) and detail 0…100, like the global sharpening */
+  sharpRadius: number;
+  sharpDetail: number;
   noise: number;
 }
 
@@ -139,6 +142,8 @@ export const MASK_ADJ: MaskAdj = {
   dehaze: 0,
   saturation: 0,
   sharpness: 0,
+  sharpRadius: 1,
+  sharpDetail: 25,
   noise: 0,
 };
 

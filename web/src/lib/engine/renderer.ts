@@ -318,7 +318,7 @@ uniform float gSharp, sharpPx, sharpThr;
 uniform float gNrLum, nrCol, nrPx;
 uniform mediump sampler2DArray masks;
 uniform int maskN;
-uniform vec4 mD[${MAX_MASKS}];   // per mask: sharpening, noise reduction
+uniform vec4 mD[${MAX_MASKS}];   // per mask: sharpening amount, noise reduction, sharpening radius (px), threshold
 uniform int showMask;            // preview: tint this mask layer (−1 = none)   // noise reduction: luminance / colour amount 0..1, step in source px
 uniform float vigAmt, vigMid, grainAmt, grainScale;
 uniform vec3 bg;
@@ -370,7 +370,7 @@ void main() {
     vec4 d = mD[i];
     if (d.x == 0.0 && d.y == 0.0) continue;
     float m = texture(masks, vec3(t, float(i))).r;
-    sharpAmt += m * d.x;
+    sharpAmt += m * min(d.x, 0.0); // negative = less of the global sharpening; positive runs below with its own radius
     nrLum += m * d.y;
   }
   sharpAmt = max(sharpAmt, 0.0);
@@ -419,6 +419,22 @@ void main() {
     float thr = sharpThr + nrLum * 0.03;
     float m = smoothstep(thr, thr * 2.0 + 0.002, abs(dot(d, vec3(0.333))));
     c += d * sharpAmt * 1.6 * m;
+  }
+  // masked sharpening with its own amount, radius and detail
+  for (int i = 0; i < ${MAX_MASKS}; i++) {
+    if (i >= maskN) break;
+    vec4 md = mD[i];
+    if (md.x <= 0.0 || md.z <= 0.25) continue;
+    float mk = texture(masks, vec3(t, float(i))).r;
+    if (mk <= 0.0) continue;
+    vec2 r = srcTexel * md.z;
+    vec3 c0 = tap0(t);
+    vec3 b = (tap0(t + vec2(r.x, 0.0)) + tap0(t - vec2(r.x, 0.0))
+            + tap0(t + vec2(0.0, r.y)) + tap0(t - vec2(0.0, r.y))) * 0.25;
+    vec3 d = c0 - b;
+    float thr = md.w + nrLum * 0.03;
+    float e = smoothstep(thr, thr * 2.0 + 0.002, abs(dot(d, vec3(0.333))));
+    c += d * md.x * 1.6 * e * mk;
   }
 
   if (vigAmt != 0.0) {
@@ -850,7 +866,11 @@ export class Renderer {
     const ms = activeMasks(r);
     const n = before ? 0 : Math.min(this.maskN, ms.length);
     gl.uniform1i(P.u("maskN"), n);
-    if (n) gl.uniform4fv(P.u("mD"), ms.slice(0, n).flatMap((m) => [m.adj.sharpness / 100, m.adj.noise / 100, 0, 0]));
+    if (n)
+      gl.uniform4fv(
+        P.u("mD"),
+        ms.slice(0, n).flatMap((m) => [m.adj.sharpness / 100, m.adj.noise / 100, (m.adj.sharpRadius ?? 1) * scale, ((100 - (m.adj.sharpDetail ?? 25)) / 100) * 0.03]),
+      );
     gl.uniform1i(P.u("showMask"), opt.showMask !== undefined && opt.showMask < n ? opt.showMask : -1);
     const bg = opt.background ?? [0.078, 0.086, 0.106];
     gl.uniform3f(P.u("bg"), bg[0], bg[1], bg[2]);
