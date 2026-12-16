@@ -5,6 +5,7 @@
 import { api, type LibAsset } from "./api";
 import { seriesMap } from "./filters";
 import { getState, pruneSelection, setState, targets, visibleAssets } from "./store";
+import { qc } from "./query";
 import { toast } from "../components/ui";
 
 /** Photos a rating key applies to: the photo on screen in loupe, compare and Develop, else the selection. */
@@ -141,13 +142,8 @@ export async function sortSeries(ids?: string[]) {
   return { series: seen.size, rejected: reject.length };
 }
 
-/** Moves all rejected photos of the loaded scope to the Immich trash. */
-export async function trashRejected() {
-  const ids = getState()
-    .assets.filter((a) => a.flag === -1)
-    .map((a) => a.id);
-  if (!ids.length) return 0;
-  await api("/api/assets/trash", { method: "POST", json: { ids } });
+/** Takes photos out of the loaded list; the current photo moves on to the next one still shown. */
+function dropAssets(ids: string[]) {
   const gone = new Set(ids);
   setState((s) => {
     const before = visibleAssets(s);
@@ -157,9 +153,43 @@ export async function trashRejected() {
       const i = before.findIndex((a) => a.id === current);
       current = before.slice(i + 1).find((a) => !gone.has(a.id))?.id ?? before.slice(0, i).reverse().find((a) => !gone.has(a.id))?.id ?? null;
     }
-    return { assets, current, selection: s.selection.filter((x) => !gone.has(x)), compareIds: s.compareIds.filter((x) => !gone.has(x)) };
+    const selection = s.selection.filter((x) => !gone.has(x));
+    // the next photo becomes the selection, so "all" is never meant by accident
+    if (!selection.length && current) selection.push(current);
+    return { assets, current, selection, anchor: current, compareIds: s.compareIds.filter((x) => !gone.has(x)) };
   });
+}
+
+/** Moves all rejected photos of the loaded scope to the Immich trash. */
+export async function trashRejected() {
+  const ids = getState()
+    .assets.filter((a) => a.flag === -1)
+    .map((a) => a.id);
+  if (!ids.length) return 0;
+  await api("/api/assets/trash", { method: "POST", json: { ids } });
+  dropAssets(ids);
+  void qc.invalidateQueries({ queryKey: ["trash"] });
   return ids.length;
+}
+
+/** Restores photos from the Immich trash (they reappear in the timeline and their albums). */
+export async function restorePhotos(ids: string[]) {
+  if (!ids.length) return;
+  try {
+    await api("/api/assets/restore", { method: "POST", json: { ids } });
+  } catch (e) {
+    toast(`Wiederherstellen fehlgeschlagen: ${(e as Error).message}`, "error");
+    return;
+  }
+  dropAssets(ids);
+  const s = getState();
+  if (s.view !== "grid" && !visibleAssets(s).length) setState({ view: "grid" });
+  toast(ids.length === 1 ? "Foto wiederhergestellt" : `${ids.length} Fotos wiederhergestellt`, "success");
+  // other scopes (timeline, albums, months) show them again
+  void qc.invalidateQueries({ predicate: (q) => q.queryKey[0] === "assets" && (q.queryKey[1] as { kind?: string })?.kind !== "trash" });
+  void qc.invalidateQueries({ queryKey: ["months"] });
+  void qc.invalidateQueries({ queryKey: ["albums"] });
+  void qc.invalidateQueries({ queryKey: ["trash"] });
 }
 
 /** Opens the compare view for 2–4 photos (the first becomes the active one). */

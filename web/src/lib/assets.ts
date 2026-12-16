@@ -15,6 +15,8 @@ function scopeBody(s: Scope) {
       return { edited: true };
     case "favorites":
       return { favorite: true };
+    case "trash":
+      return { trash: true };
     default:
       return {};
   }
@@ -54,6 +56,8 @@ export function scopeTitle(s: Scope) {
       return "Bearbeitet";
     case "favorites":
       return "Favoriten";
+    case "trash":
+      return "Papierkorb";
     case "album":
       return s.name;
     case "month": {

@@ -22,6 +22,7 @@ import {
   Star,
   Trash2,
   Undo2,
+  ArchiveRestore,
 } from "lucide-react";
 import { api, type AssetInfo, type LibAsset } from "../lib/api";
 import { scopeTitle } from "../lib/assets";
@@ -32,7 +33,7 @@ import { Thumb } from "../components/Thumb";
 import { AlbumTree, ScopeItem } from "../components/Albums";
 import { Button, cn, IconButton, Modal, Section, toast, Toggle } from "../components/ui";
 import { FlagButtons, Stars } from "../components/Cull";
-import { openCompare, openLoupe, setFlag, setRating, trashRejected, undo } from "../lib/cull";
+import { openCompare, openLoupe, restorePhotos, setFlag, setRating, trashRejected, undo } from "../lib/cull";
 import { DEFAULT_FILTERS, filtersActive, seriesMap, type Filters } from "../lib/filters";
 import { measure, onSharpProgress, sharpProgress } from "../lib/sharpness";
 import { useLayout } from "../lib/layout";
@@ -43,7 +44,10 @@ export function Library() {
   const layout = useLayout();
   const [catalog, setCatalog] = useState(false);
   const [panel, setPanel] = useState(false);
-  const right = (
+  const inTrash = useApp((s) => s.scope.kind === "trash");
+  const right = inTrash ? (
+    <InfoSection />
+  ) : (
     <>
       <RatingSection />
       <InfoSection />
@@ -126,6 +130,7 @@ function Catalog() {
         <ScopeItem scope={{ kind: "all" }} icon={<Images className="size-4" />} label="Alle Fotos" />
         <ScopeItem scope={{ kind: "edited" }} icon={<SlidersHorizontal className="size-4" />} label="Bearbeitet" />
         <ScopeItem scope={{ kind: "favorites" }} icon={<Heart className="size-4" />} label="Favoriten" />
+        <ScopeItem scope={{ kind: "trash" }} icon={<Trash2 className="size-4" />} label="Papierkorb" />
       </Section>
       <Section title="Zeitleiste" id="months">
         {months.isLoading && <Loader2 className="size-4 animate-spin text-subtle" />}
@@ -179,6 +184,13 @@ function Grid({ onCatalog, onPanel, panelOpen }: { onCatalog?: () => void; onPan
   const ref = useRef<HTMLDivElement>(null);
   const [vp, setVp] = useState({ w: 800, h: 600, top: 0 });
   const loading = useQuery({ queryKey: ["assets", scope], enabled: false }).isFetching && !all.length;
+  const inTrash = scope.kind === "trash";
+  const [restoring, setRestoring] = useState(false);
+  const restore = async (ids: string[]) => {
+    setRestoring(true);
+    await restorePhotos(ids);
+    setRestoring(false);
+  };
 
   useEffect(() => {
     const el = ref.current!;
@@ -223,7 +235,10 @@ function Grid({ onCatalog, onPanel, panelOpen }: { onCatalog?: () => void; onPan
         const n = vis[Math.min(vis.length - 1, Math.max(0, (i < 0 ? 0 : i) + move))];
         if (n) selectClick(n.id, { metaKey: false, ctrlKey: false, shiftKey: e.shiftKey });
       }
-      if (e.key === "Enter" && s.current) setState({ module: "develop" });
+      if (e.key === "Enter" && s.current) {
+        if (s.scope.kind === "trash") openLoupe(s.current);
+        else setState({ module: "develop" });
+      }
     };
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
@@ -274,6 +289,27 @@ function Grid({ onCatalog, onPanel, panelOpen }: { onCatalog?: () => void; onPan
             title="Miniaturgröße"
           />
         )}
+        {inTrash &&
+          !!list.length &&
+          (layout === "phone" ? (
+            <IconButton
+              title={selection.length ? `Wiederherstellen (${selection.length})` : "Alle wiederherstellen"}
+              disabled={restoring}
+              onClick={() => void restore(selection.length ? selection : list.map((a) => a.id))}
+            >
+              <ArchiveRestore className="size-4" />
+            </IconButton>
+          ) : (
+            <Button
+              size="sm"
+              icon={<ArchiveRestore className="size-3.5" />}
+              loading={restoring}
+              onClick={() => void restore(selection.length ? selection : list.map((a) => a.id))}
+              title="Zurück in die Immich-Zeitleiste und ihre Alben"
+            >
+              {selection.length ? `Wiederherstellen (${selection.length})` : "Alle wiederherstellen"}
+            </Button>
+          ))}
         {selection.length >= 2 && selection.length <= 4 && (
           <IconButton title="Auswahl vergleichen (C)" onClick={() => openCompare(selection)}>
             <Columns2 className="size-4" />
@@ -288,9 +324,11 @@ function Grid({ onCatalog, onPanel, panelOpen }: { onCatalog?: () => void; onPan
             Sichten
           </Button>
         )}
-        <IconButton title="Filter" active={filterOpen || filtersActive(filters)} onClick={() => setFilterOpen(!filterOpen)}>
-          <Filter className="size-4" />
-        </IconButton>
+        {!inTrash && (
+          <IconButton title="Filter" active={filterOpen || filtersActive(filters)} onClick={() => setFilterOpen(!filterOpen)}>
+            <Filter className="size-4" />
+          </IconButton>
+        )}
         {touch && (
           <Button
             size="sm"
@@ -306,7 +344,7 @@ function Grid({ onCatalog, onPanel, panelOpen }: { onCatalog?: () => void; onPan
           </IconButton>
         )}
       </div>
-      {filterOpen && <FilterBar />}
+      {inTrash ? <TrashBar /> : filterOpen && <FilterBar />}
       <div
         ref={ref}
         className="scroll-thin relative min-h-0 flex-1 overflow-y-auto"
@@ -324,6 +362,11 @@ function Grid({ onCatalog, onPanel, panelOpen }: { onCatalog?: () => void; onPan
                 onClick: () => pasteSettings(selection),
               },
             "-",
+            inTrash && !!list.length && {
+                label: selection.length ? `Wiederherstellen (${selection.length})` : "Alle wiederherstellen",
+                icon: <ArchiveRestore />,
+                onClick: () => void restore(selection.length ? selection : list.map((a) => a.id)),
+              },
             !!list.length && { label: "Sichten (Vollbild)", icon: <Maximize />, hint: "E", onClick: () => openLoupe() },
             series.size > 0 && { label: "Serien prüfen", icon: <Layers />, onClick: () => setState({ view: "series" }) },
             { label: "Rückgängig", icon: <Undo2 />, hint: "⌘Z", onClick: () => undo() },
@@ -357,10 +400,11 @@ function Grid({ onCatalog, onPanel, panelOpen }: { onCatalog?: () => void; onPan
                       const mod = e.metaKey || e.ctrlKey || e.shiftKey;
                       if (touch && mod) selectClick(a.id, e);
                       else if (touch && selectMode) selectClick(a.id, { metaKey: true, ctrlKey: true, shiftKey: false });
+                      else if (touch && inTrash) openLoupe(a.id);
                       else if (touch) setState({ current: a.id, selection: [a.id], anchor: a.id, module: "develop" });
                       else selectClick(a.id, e);
                     }}
-                    onDoubleClick={() => setState({ current: a.id, module: "develop" })}
+                    onDoubleClick={() => (inTrash ? openLoupe(a.id) : setState({ current: a.id, module: "develop" }))}
                   />
                 ))}
               </div>
@@ -369,8 +413,11 @@ function Grid({ onCatalog, onPanel, panelOpen }: { onCatalog?: () => void; onPan
         </div>
         {!loading && !list.length && (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-muted">
-            <Images className="size-8 text-subtle" />
-            <p>Keine Fotos{rawOnly ? " (Filter „Nur RAW“ ist an)" : ""}</p>
+            {inTrash ? <Trash2 className="size-8 text-subtle" /> : <Images className="size-8 text-subtle" />}
+            <p>
+              {inTrash ? "Der Papierkorb ist leer" : "Keine Fotos"}
+              {rawOnly ? " (Filter „Nur RAW“ ist an)" : ""}
+            </p>
             {filtersActive(filters) && !!all.length && (
               <Button size="sm" onClick={() => (setState({ filters: DEFAULT_FILTERS }), pruneSelection())}>
                 Filter zurücksetzen
@@ -379,6 +426,23 @@ function Grid({ onCatalog, onPanel, panelOpen }: { onCatalog?: () => void; onPan
           </div>
         )}
       </div>
+    </div>
+  );
+}
+
+/** Hint above the trash: how long Immich keeps the photos there. */
+function TrashBar() {
+  const { data } = useQuery({ queryKey: ["trash", "info"], queryFn: () => api<{ days: number | null }>("/api/trash/info"), staleTime: 10 * 60_000 });
+  const days = data?.days;
+  const phone = useLayout() === "phone";
+  return (
+    <div className="shrink-0 border-b border-line px-4 py-2 text-[12px] text-muted touch:px-3 touch:text-[14px]">
+      {days === 0
+        ? "Der Papierkorb ist in Immich aus: Fotos werden sofort endgültig gelöscht."
+        : days
+          ? `Immich löscht Fotos hier ${days} Tage nach dem Verschieben endgültig.`
+          : "Immich löscht Fotos hier nach der eingestellten Frist endgültig."}
+      {!phone && " Wiederherstellen holt sie zurück in Zeitleiste und Alben."}
     </div>
   );
 }
