@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { BookImage, ChevronRight, Ellipsis, Folder as FolderIcon, FolderOpen, FolderPlus, Loader2 } from "lucide-react";
+import { BookImage, ChevronRight, Ellipsis, Eye, Folder as FolderIcon, FolderInput, FolderMinus, FolderOpen, FolderPlus, Loader2, Pencil } from "lucide-react";
+import { onMenu, type MenuEntry } from "./Menu";
 import { api, type Album, type Folder, type FolderData, type Scope } from "../lib/api";
 import { setState, useApp } from "../lib/store";
 import { Button, cn, IconButton, Input, Modal, Section, toast } from "./ui";
@@ -81,6 +82,7 @@ export function ScopeItem({
   count,
   right,
   indent = 0,
+  menu,
 }: {
   scope: Scope;
   icon?: ReactNode;
@@ -88,11 +90,14 @@ export function ScopeItem({
   count?: number;
   right?: ReactNode;
   indent?: number;
+  /** Context menu entries (right click); "Anzeigen" comes first by itself. */
+  menu?: MenuEntry[];
 }) {
   const cur = useApp((s) => s.scope);
   const active = sameScope(cur, scope);
   return (
     <div
+      onContextMenu={onMenu(() => menu && [{ label: "Anzeigen", icon: <Eye />, onClick: () => setState({ scope, selection: [] }) }, "-", ...menu])}
       className={cn(
         "group relative flex w-full items-center rounded-lg transition",
         active ? "bg-accent-soft text-fg" : "text-muted hover:bg-surface-2 hover:text-fg",
@@ -115,7 +120,9 @@ export function ScopeItem({
 
 // ---- Small menu ---------------------------------------------------------------------------
 
-function RowMenu({ items }: { items: { label: string; onClick: () => void; danger?: boolean }[] }) {
+type RowItem = { label: string; onClick: () => void; danger?: boolean; icon?: ReactNode };
+
+function RowMenu({ items }: { items: RowItem[] }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -375,6 +382,28 @@ export function AlbumTree() {
     },
   });
 
+  const albumItems = (a: Album, folderId: number | null): RowItem[] => [
+    { label: "In Ordner verschieben …", icon: <FolderInput />, onClick: () => setDialog({ kind: "moveAlbum", album: a, current: folderId }) },
+  ];
+  const folderItems = (n: FolderNode): RowItem[] => [
+    { label: "Neues Album hier …", icon: <BookImage />, onClick: () => setDialog({ kind: "newAlbum", folderId: n.id }) },
+    { label: "Neuer Unterordner …", icon: <FolderPlus />, onClick: () => setDialog({ kind: "newFolder", parentId: n.id }) },
+    { label: "Umbenennen …", icon: <Pencil />, onClick: () => setDialog({ kind: "rename", folder: n }) },
+    { label: "Verschieben …", icon: <FolderInput />, onClick: () => setDialog({ kind: "moveFolder", folder: n }) },
+    {
+      label: "Ordner auflösen",
+      icon: <FolderMinus />,
+      danger: true,
+      onClick: () =>
+        void api(`/api/folders/${n.id}`, { method: "DELETE" })
+          .then(() => {
+            refresh();
+            toast(`Ordner „${n.name}“ aufgelöst, die Alben bleiben erhalten`);
+          })
+          .catch((e: Error) => toast(e.message, "error")),
+    },
+  ];
+
   const albumRow = (a: Album, folderId: number | null, depth: number) => (
     <div key={a.id} draggable onDragStart={(e) => e.dataTransfer.setData(DRAG_ALBUM, a.id)}>
       <ScopeItem
@@ -383,7 +412,8 @@ export function AlbumTree() {
         label={a.name}
         count={a.count}
         indent={depth}
-        right={<RowMenu items={[{ label: "In Ordner verschieben …", onClick: () => setDialog({ kind: "moveAlbum", album: a, current: folderId }) }]} />}
+        right={<RowMenu items={albumItems(a, folderId)} />}
+        menu={albumItems(a, folderId)}
       />
     </div>
   );
@@ -399,6 +429,12 @@ export function AlbumTree() {
             e.dataTransfer.setData(DRAG_FOLDER, String(n.id));
           }}
           {...dropProps(n.id)}
+          onContextMenu={onMenu(() => [
+            { heading: n.name },
+            { label: isOpen ? "Zuklappen" : "Aufklappen", icon: <ChevronRight className={cn(isOpen && "rotate-90")} />, onClick: () => toggle(n.id) },
+            "-",
+            ...folderItems(n),
+          ])}
           className={cn(
             "group relative flex items-center rounded-lg text-muted transition hover:bg-surface-2 hover:text-fg",
             dropOn === n.id && "bg-accent-soft ring-1 ring-accent",
@@ -414,25 +450,7 @@ export function AlbumTree() {
             <span className="flex-1 truncate font-medium">{n.name}</span>
             <span className="text-[11px] text-subtle tabular-nums touch:text-[13px]">{n.count}</span>
           </button>
-          <RowMenu
-            items={[
-              { label: "Neues Album hier …", onClick: () => setDialog({ kind: "newAlbum", folderId: n.id }) },
-              { label: "Neuer Unterordner …", onClick: () => setDialog({ kind: "newFolder", parentId: n.id }) },
-              { label: "Umbenennen …", onClick: () => setDialog({ kind: "rename", folder: n }) },
-              { label: "Verschieben …", onClick: () => setDialog({ kind: "moveFolder", folder: n }) },
-              {
-                label: "Ordner auflösen",
-                danger: true,
-                onClick: () =>
-                  void api(`/api/folders/${n.id}`, { method: "DELETE" })
-                    .then(() => {
-                      refresh();
-                      toast(`Ordner „${n.name}“ aufgelöst, die Alben bleiben erhalten`);
-                    })
-                    .catch((e: Error) => toast(e.message, "error")),
-              },
-            ]}
-          />
+          <RowMenu items={folderItems(n)} />
         </div>
         {isOpen && (
           <div>
@@ -453,6 +471,10 @@ export function AlbumTree() {
     <Section
       title="Alben"
       id="albums"
+      menu={() => [
+        { label: "Neuer Ordner …", icon: <FolderPlus />, onClick: () => setDialog({ kind: "newFolder", parentId: null }) },
+        { label: "Neues Album …", icon: <BookImage />, onClick: () => setDialog({ kind: "newAlbum", folderId: null }) },
+      ]}
       right={
         <div className="flex items-center">
           <IconButton title="Neuer Ordner" onClick={() => setDialog({ kind: "newFolder", parentId: null })}>

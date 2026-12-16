@@ -30,7 +30,14 @@ import {
   Brush,
   Pointer,
   Focus,
+  Check,
+  ClipboardCopy,
+  ClipboardPaste,
+  Flag,
+  FlagOff,
 } from "lucide-react";
+import { onMenu, type MenuEntry } from "../components/Menu";
+import { Stars } from "../components/Cull";
 import { aiStatus, extLeft, extStatus, lastExternal, loadPatch, loadPatches, maskUrl, removeArea, segment, strokeMask, type Patch } from "../lib/ai";
 import { AiOverlay, type AiStroke } from "../components/develop/AiOverlay";
 import { api, lensFor, saveRecipe, thumbUploaded, thumbUrl, type AssetInfo } from "../lib/api";
@@ -42,7 +49,7 @@ import { loadSource, type Source } from "../lib/engine/source";
 import { getState, selectClick, setState, targets, useApp, visibleAssets } from "../lib/store";
 import { BulkSection, PresetList, presetGroups } from "../components/QuickPanel";
 import { Thumb } from "../components/Thumb";
-import { setFlag, undoAction } from "../lib/cull";
+import { setFlag, setRating, undoAction } from "../lib/cull";
 import { Button, cn, IconButton, Section, Slider, toast } from "../components/ui";
 import { Histogram, type Hist } from "../components/develop/Histogram";
 import { BasicPanel, ColorBody, CurvePanel, DetailPanel, EffectsBody, EffectsPanel, HslPanel, LensPanel, LightBody } from "../components/develop/Panels";
@@ -995,11 +1002,97 @@ export function Develop() {
     },
   };
 
+  // ---- context menu on the photo ----------------------------------------------------------
+  const lastPointer = useRef("mouse");
+  const pickTool = (t: Tool) => {
+    setTool(t);
+    if (layout !== "desktop") setPanel(t === "crop" || t === "heal" ? t : layout === "tablet" ? "edit" : null);
+  };
+  const viewMenu = (): MenuEntry[] | null => {
+    // touch: press and hold shows the original, no menu
+    if (lastPointer.current !== "mouse" || !asset || !src) return null;
+    if (tool === "crop")
+      return [
+        { heading: "Freistellen" },
+        { label: "Links drehen", icon: <RotateCcw />, onClick: () => setGeo({ ...r.geo, rot: (r.geo.rot + 3) % 4, crop: null, aspect: 0 }, "Gedreht") },
+        { label: "Rechts drehen", icon: <RotateCw />, onClick: () => setGeo({ ...r.geo, rot: (r.geo.rot + 1) % 4, crop: null, aspect: 0 }, "Gedreht") },
+        { label: "Freistellen zurücksetzen", icon: <Undo2 />, onClick: () => setGeo({ ...DEF.geo }, "Freistellen zurückgesetzt") },
+        "-",
+        { label: "Fertig", icon: <Check />, hint: "↩", onClick: () => pickTool("none") },
+      ];
+    if (tool === "heal")
+      return [
+        { heading: "Reparieren" },
+        selSpot >= 0 && {
+          label: "Punkt löschen",
+          icon: <Trash2 />,
+          hint: "⌫",
+          onClick: () => {
+            commit("Punkt entfernt", { ...r, spots: r.spots.filter((_, i) => i !== selSpot) });
+            setSelSpot(-1);
+          },
+        },
+        r.spots.length > 0 && {
+          label: `Alle Punkte entfernen (${r.spots.length})`,
+          icon: <Trash2 />,
+          danger: true,
+          onClick: () => {
+            commit("Alle Punkte entfernt", { ...r, spots: [] });
+            setSelSpot(-1);
+          },
+        },
+        "-",
+        { label: zoomed ? "Einpassen" : "1:1", icon: <ZoomIn />, hint: "Z", onClick: () => toggleZoom() },
+        { label: "Fertig", icon: <Check />, hint: "↩", onClick: () => pickTool("none") },
+      ];
+    const rating = asset.rating ?? 0;
+    return [
+      { heading: asset.name },
+      { label: "Vorher/Nachher", icon: <SplitSquareHorizontal />, checked: before, hint: "\\", onClick: () => setBefore(!before) },
+      { label: zoomed ? "Einpassen" : "1:1 (Originalpixel)", icon: <ZoomIn />, hint: "Z", onClick: () => toggleZoom() },
+      "-",
+      { label: "Rückgängig", icon: <Undo2 />, hint: "⌘Z", disabled: hIndex <= 0, onClick: () => jump(hIndex - 1) },
+      { label: "Wiederholen", icon: <Redo2 />, hint: "⌘⇧Z", disabled: hIndex >= history.length - 1, onClick: () => jump(hIndex + 1) },
+      "-",
+      { label: "Automatisch", icon: <Wand2 />, onClick: auto },
+      { label: "Vorherige Einstellungen", icon: <ChevronLeft />, disabled: idx <= 0, onClick: () => previous() },
+      { label: "Einstellungen kopieren", icon: <ClipboardCopy />, hint: "⌘⇧C", onClick: () => copySettings(compact(r), DEFAULT_COPY_GROUPS) },
+      !!getState().clipboard && {
+        label: "Einstellungen einfügen",
+        icon: <ClipboardPaste />,
+        hint: "⌘⇧V",
+        onClick: () => pasteSettings(targets()).then(() => reloadRecipe()),
+      },
+      "-",
+      { label: "Freistellen & Ausrichten", icon: <Crop />, hint: "R", onClick: () => pickTool("crop") },
+      { label: "Reparieren", icon: <Bandage />, hint: "Q", onClick: () => pickTool("heal") },
+      "-",
+      {
+        custom: (close) => (
+          <div className="flex items-center justify-between px-1.5 py-0.5">
+            <Stars value={rating} onChange={(n) => (close(), void setRating([asset.id], n))} />
+          </div>
+        ),
+      },
+      asset.flag !== 1 && { label: "Markieren", icon: <Flag />, hint: "M", onClick: () => setFlag([asset.id], 1) },
+      asset.flag !== -1 && { label: "Ablehnen", icon: <FlagOff />, hint: "X", onClick: () => setFlag([asset.id], -1) },
+      asset.flag !== 0 && { label: "Markierung aufheben", icon: <Undo2 />, hint: "U", onClick: () => setFlag([asset.id], 0) },
+      "-",
+      isEdited(compact(r)) && { label: "Alles zurücksetzen", icon: <RotateCcw />, danger: true, onClick: () => commit("Zurückgesetzt", full(null)) },
+      { label: "Zurück zur Bibliothek", icon: <ArrowLeft />, hint: "G", onClick: () => setState({ module: "library" }) },
+    ];
+  };
+
   const viewArea = (
     <div
       ref={viewRef}
+      onContextMenu={onMenu(viewMenu)}
       className={cn("relative min-h-0 flex-1 touch-none overflow-hidden select-none", zoomed && tool === "none" && "cursor-grab")}
       {...viewGestures}
+      onPointerDownCapture={(e) => {
+        lastPointer.current = e.pointerType;
+        viewGestures.onPointerDownCapture(e);
+      }}
     >
       <div className="flex h-full w-full items-center justify-center" style={{ padding: pad }}>
         <div

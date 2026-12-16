@@ -74,6 +74,13 @@
   in den schärfsten Kacheln, 1024 px), gespeichert in `asset_marks.sharp`. Serien = gleiche Kamera, ≤ 3 s Abstand, getrennt
   bei anderem Bildinhalt (16×16-Signatur + Farbigkeit in `asset_marks.sig`, `sigDistance` > 0,3; s/w ≠ Farbe);
   „unscharf?“ relativ zum Schärfsten der Serie (< 60 %), sonst absolut (`BLUR_ABS`). Abgelehnte → Immich-Papierkorb.
+- Kontextmenü überall (`components/Menu.tsx`): `MenuHost` (in `main.tsx`) schluckt jeden Rechtsklick, den keine
+  Komponente behandelt – nie das Browser-/iOS-Menü („Schreibtools“). Bereiche geben Einträge per `onMenu(() => [...])`
+  bzw. `openMenu`, Touch per `useLongPress` (nicht im Entwickeln: dort zeigt Gedrückthalten das Original). Fotos:
+  `photoEntries`/`PhotoButton` in `ContextMenu.tsx`; `Section` hat Auf-/Zuklappen + optional `menu`, `Slider`
+  Zurücksetzen/Wert eingeben; Textfelder eigenes Ausschneiden/Kopieren/Einfügen, `data-copy` für Codes.
+  `html` ist `user-select: none` + `-webkit-touch-callout: none` (Textfelder ausgenommen). Neue Bereiche: Menü
+  nur, wenn es etwas Sinnvolles bietet, sonst passiert nichts.
 - Immich-API: Version 3.x (`/api/search/metadata`, `/api/timeline/buckets`, Upload `POST /api/assets`
   ohne deviceId/deviceAssetId, Papierkorb `DELETE /api/assets {force:false}`).
 - Testen ohne echtes Immich: kleine Nachbildung der benutzten Endpunkte + Playwright mit

@@ -126,6 +126,27 @@ body {
   overscroll-behavior: none;
 }
 
+/* An app, not a web page: no text selection, no iOS callout ("Copy / Look Up / Writing Tools") on long press and
+   no browser context menu (see components/Menu.tsx). Text fields and text meant to be copied stay selectable. */
+html {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+input:not([type="range"]):not([type="checkbox"]):not([type="radio"]),
+textarea,
+[contenteditable="true"],
+.select-all,
+.select-text {
+  -webkit-user-select: text;
+  user-select: text;
+  -webkit-touch-callout: default;
+}
+.select-all {
+  -webkit-user-select: all;
+  user-select: all;
+}
+
 /* Photos are no web images: no "save / share / copy" callout on long press (own menu instead), no dragging. */
 img {
   -webkit-touch-callout: none;

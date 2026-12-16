@@ -3,7 +3,7 @@ import { Check, Flag, FlagOff, Star } from "lucide-react";
 import { thumbUrl, type LibAsset } from "../lib/api";
 import { isBlurry, type SeriesInfo } from "../lib/filters";
 import { FocusBadges } from "./Cull";
-import { useLongPress } from "./ContextMenu";
+import { usePhotoPress } from "./ContextMenu";
 import { cn } from "./ui";
 
 export function extLabel(name: string) {
@@ -42,7 +42,7 @@ export const Thumb = memo(function Thumb({
     window.addEventListener("immerse:thumb", h);
     return () => window.removeEventListener("immerse:thumb", h);
   }, [a.id]);
-  const press = useLongPress(a.id);
+  const press = usePhotoPress(a.id);
   const marks = a.flag !== 0 || !!a.rating || !!series || isBlurry(a, series);
   return (
     <button

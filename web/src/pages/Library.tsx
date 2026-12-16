@@ -4,8 +4,13 @@ import {
   Calendar,
   ChevronRight,
   Columns2,
+  CheckSquare,
+  ClipboardPaste,
   Filter,
+  FilterX,
   Heart,
+  ImagePlus,
+  Square,
   Menu,
   PanelRight,
   Images,
@@ -31,6 +36,8 @@ import { openCompare, openLoupe, setFlag, setRating, trashRejected, undo } from 
 import { DEFAULT_FILTERS, filtersActive, seriesMap, type Filters } from "../lib/filters";
 import { measure, onSharpProgress, sharpProgress } from "../lib/sharpness";
 import { useLayout } from "../lib/layout";
+import { onMenu } from "../components/Menu";
+import { openImport } from "../components/ImportDialog";
 
 export function Library() {
   const layout = useLayout();
@@ -303,6 +310,31 @@ function Grid({ onCatalog, onPanel, panelOpen }: { onCatalog?: () => void; onPan
       <div
         ref={ref}
         className="scroll-thin relative min-h-0 flex-1 overflow-y-auto"
+        onContextMenu={onMenu(() => {
+          const st = getState();
+          return [
+            { heading: scopeTitle(scope) },
+            !!list.length && { label: "Alle auswählen", icon: <CheckSquare />, hint: "⌘A", onClick: () => setState({ selection: list.map((a) => a.id) }) },
+            !!selection.length && { label: "Auswahl aufheben", icon: <Square />, onClick: () => setState({ selection: [] }) },
+            !!st.clipboard &&
+              !!selection.length && {
+                label: `Einstellungen einfügen (${selection.length})`,
+                icon: <ClipboardPaste />,
+                hint: "⌘⇧V",
+                onClick: () => pasteSettings(selection),
+              },
+            "-",
+            !!list.length && { label: "Sichten (Vollbild)", icon: <Maximize />, hint: "E", onClick: () => openLoupe() },
+            series.size > 0 && { label: "Serien prüfen", icon: <Layers />, onClick: () => setState({ view: "series" }) },
+            { label: "Rückgängig", icon: <Undo2 />, hint: "⌘Z", onClick: () => undo() },
+            "-",
+            { label: "Filterleiste", checked: filterOpen, onClick: () => setFilterOpen(!filterOpen) },
+            filtersActive(filters) && { label: "Filter zurücksetzen", icon: <FilterX />, onClick: () => (setState({ filters: DEFAULT_FILTERS }), pruneSelection()) },
+            { label: "Nur RAW", checked: rawOnly, onClick: () => setState({ rawOnly: !rawOnly }) },
+            "-",
+            { label: "Fotos importieren …", icon: <ImagePlus />, onClick: () => openImport() },
+          ];
+        })}
         onScroll={(e) => setVp((v) => ({ ...v, top: (e.target as HTMLDivElement).scrollTop }))}
       >
         <div style={{ height: rows * rowH + pad * 2 }} className="relative">
