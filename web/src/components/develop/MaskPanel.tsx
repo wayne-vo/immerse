@@ -29,7 +29,7 @@ export const KIND_ICON: Record<MaskKind, React.ReactNode> = {
 const OP_LABEL: Record<MaskComp["op"], string> = { add: "Hinzufügen", sub: "Abziehen", int: "Schnittmenge" };
 const OP_ICON: Record<MaskComp["op"], React.ReactNode> = { add: <Plus />, sub: <Minus />, int: <SquaresIntersect /> };
 
-const ADJ: { k: keyof MaskAdj; label: string; min: number; max: number; step?: number; group?: string }[] = [
+const ADJ: { k: keyof MaskAdj; label: string; min: number; max: number; step?: number; group?: string; def?: number; sharp?: boolean }[] = [
   { k: "exposure", label: "Belichtung", min: -4, max: 4, step: 0.01, group: "Licht" },
   { k: "contrast", label: "Kontrast", min: -100, max: 100 },
   { k: "highlights", label: "Lichter", min: -100, max: 100 },
@@ -42,8 +42,10 @@ const ADJ: { k: keyof MaskAdj; label: string; min: number; max: number; step?: n
   { k: "texture", label: "Struktur", min: -100, max: 100, group: "Effekte" },
   { k: "clarity", label: "Klarheit", min: -100, max: 100 },
   { k: "dehaze", label: "Dunst entfernen", min: -100, max: 100 },
-  { k: "sharpness", label: "Schärfe", min: -100, max: 100, group: "Details" },
-  { k: "noise", label: "Rauschen reduzieren", min: 0, max: 100 },
+  { k: "sharpness", label: "Betrag", min: -100, max: 150, group: "Schärfen" },
+  { k: "sharpRadius", label: "Radius", min: 0.5, max: 3, step: 0.1, def: 1, sharp: true },
+  { k: "sharpDetail", label: "Details", min: 0, max: 100, def: 25, sharp: true },
+  { k: "noise", label: "Rauschen reduzieren", min: 0, max: 100, group: "Rauschen" },
 ];
 
 export type MaskView = "auto" | "always" | "off";
@@ -424,12 +426,13 @@ export function MaskPanel({
                   min={a.min}
                   max={a.max}
                   step={a.step ?? 1}
-                  def={0}
+                  def={a.def ?? 0}
+                  disabled={a.sharp && mask.adj.sharpness <= 0}
                   onChange={(v) => {
                     onAdjust();
                     upd({ ...mask, adj: { ...mask.adj, [a.k]: v } });
                   }}
-                  onCommit={(v) => upd({ ...mask, adj: { ...mask.adj, [a.k]: v } }, `${mask.name}: ${a.label} ${v > 0 ? "+" : ""}${v}`)}
+                  onCommit={(v) => upd({ ...mask, adj: { ...mask.adj, [a.k]: v } }, `${mask.name}: ${a.k.startsWith("sharp") ? "Schärfen " : ""}${a.label} ${v > 0 && !a.sharp ? "+" : ""}${v}`)}
                 />
               </div>
             ))}
