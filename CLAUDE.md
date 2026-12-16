@@ -13,7 +13,9 @@
   Optik) und die Regler nur einer Kategorie (`phoneCat`, aktive nochmal antippen = einklappen).
 - Zoom im Entwickeln: CSS-Transform (`zv` = Faktor zu „Einpassen“ + Verschiebung) auf der Fotobox, Canvas rendert in
   Zweierpotenzen mit (`renderZ`, max. Quellauflösung). Overlays darin rechnen über `getBoundingClientRect` zurück und
-  teilen Strichstärken durch den Zoom. Die Fotobox hat `will-change: transform` und wird daher als Bitmap skaliert:
+  teilen Strichstärken durch den Zoom. Trackpad-Pinch: Safari/iPad liefert nur `gesturestart/-change/-end` (Faktor `scale`,
+  kein Strg+Rad, keine Touches) – Develop zoomt damit stufenlos, Lupe/Vergleich schalten den Zoom ein/aus; ein Touch-Pinch
+  (zwei Pointer) läuft weiter über die Pointer-Handler, Strg+Rad wird während einer Geste ignoriert. Die Fotobox hat `will-change: transform` und wird daher als Bitmap skaliert:
   Kreise des Reparieren-Werkzeugs zeichnet `HealOverlay` deshalb per Portal in Bildschirmkoordinaten in `viewRef`
   (bleiben gestochen scharf), nur die Griffe liegen in der Box. Nicht gewählte Punkte nur als kleiner Ring (antippen = wählen, nochmal = abwählen); der Größen-Ring liegt in `Develop` mittig über dem Foto und bleibt, solange der Finger auf dem Regler ist. Zwei Finger werden in der Capture-Phase abgefangen; Touch-Punkte beim
   Reparieren erst beim Loslassen setzen, damit ein Pinch sie verwerfen kann.

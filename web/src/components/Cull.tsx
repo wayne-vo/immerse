@@ -205,6 +205,54 @@ function PhotoPane({ a, zoom, setZoom, gestures }: { a: LibAsset; zoom: Zoom; se
   const left = W <= box.w ? (box.w - W) / 2 : zoom.fx * (box.w - W);
   const top = H <= box.h ? (box.h - H) / 2 : zoom.fy * (box.h - H);
 
+  // pinch (iPad/Mac trackpad, touch) or Ctrl+wheel: spreading zooms in at that point, pinching returns to fit
+  const pinchRef = useRef<(dir: number, x?: number, y?: number) => void>(() => {});
+  pinchRef.current = (dir, x, y) => {
+    if (dir > 0 && !zoom.on) {
+      const r = ref.current!.getBoundingClientRect();
+      const fx = x == null ? 0.5 : Math.min(1, Math.max(0, (x - r.left) / r.width));
+      const fy = y == null ? 0.5 : Math.min(1, Math.max(0, (y - r.top) / r.height));
+      setZoom({ on: true, fx, fy });
+    } else if (dir < 0 && zoom.on) setZoom({ ...zoom, on: false });
+  };
+  useEffect(() => {
+    const el = ref.current!;
+    type GestureEv = Event & { scale: number; clientX?: number; clientY?: number };
+    let done = false;
+    let acc = 0;
+    let accT = 0;
+    let lock = 0;
+    const g = (ev: Event) => {
+      const e = ev as GestureEv;
+      e.preventDefault();
+      if (e.type === "gesturestart") done = false;
+      else if (e.type === "gesturechange" && !done && e.scale && (e.scale > 1.2 || e.scale < 0.83)) {
+        done = true;
+        pinchRef.current(e.scale > 1 ? 1 : -1, e.clientX, e.clientY);
+      }
+    };
+    const w = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      // one step per pinch: ignore the rest of a running pinch
+      if (e.timeStamp < lock) return void (lock = e.timeStamp + 250);
+      if (e.timeStamp - accT > 300) acc = 0;
+      accT = e.timeStamp;
+      acc -= e.deltaY;
+      if (Math.abs(acc) > 40) {
+        pinchRef.current(Math.sign(acc), e.clientX, e.clientY);
+        acc = 0;
+        lock = e.timeStamp + 250;
+      }
+    };
+    for (const t of ["gesturestart", "gesturechange", "gestureend"]) el.addEventListener(t, g);
+    el.addEventListener("wheel", w, { passive: false });
+    return () => {
+      for (const t of ["gesturestart", "gesturechange", "gestureend"]) el.removeEventListener(t, g);
+      el.removeEventListener("wheel", w);
+    };
+  }, []);
+
   const rel = (e: React.PointerEvent) => {
     const r = ref.current!.getBoundingClientRect();
     return { fx: Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), fy: Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)) };
