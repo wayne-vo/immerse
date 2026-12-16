@@ -13,6 +13,7 @@ import { Library } from "./pages/Library";
 import { Develop } from "./pages/Develop";
 import { Login, Logo } from "./pages/Login";
 import { CullView, useCullKeys } from "./components/Cull";
+import { AddToAlbumHost } from "./components/Albums";
 
 export function App() {
   const qc = useQueryClient();
@@ -136,6 +137,7 @@ function Shell() {
       )}
       <main className="min-h-0 flex-1">{module === "library" ? <Library /> : <Develop key={layout} />}</main>
       <CullView />
+      <AddToAlbumHost />
       <SettingsDialog open={settingsOpen} onClose={() => setState({ settingsOpen: false })} />
       <JobsPanel />
       <FinalizeHost />

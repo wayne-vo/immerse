@@ -41,6 +41,16 @@ export function libraryRoutes(app: Hono) {
     return c.json({ ok: true, count: ids.length });
   });
 
+  /** Takes photos out of an album (they stay in the library). */
+  app.delete("/api/albums/:id/assets", async (c) => {
+    const { assetIds } = (await c.req.json()) as { assetIds?: string[] };
+    const ids = (assetIds ?? []).filter((x) => typeof x === "string");
+    for (let i = 0; i < ids.length; i += 500) {
+      await immichJson(`/albums/${c.req.param("id")}/assets`, { method: "DELETE", json: { ids: ids.slice(i, i + 500) } });
+    }
+    return c.json({ ok: true, count: ids.length });
+  });
+
   // ---- Import ---------------------------------------------------------------------------
 
   /**

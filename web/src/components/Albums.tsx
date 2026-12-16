@@ -5,6 +5,7 @@ import { onMenu, type MenuEntry } from "./Menu";
 import { api, type Album, type Folder, type FolderData, type Scope } from "../lib/api";
 import { setState, useApp } from "../lib/store";
 import { Button, cn, IconButton, Input, Modal, Section, toast } from "./ui";
+import { addToAlbum } from "../lib/cull";
 
 // ---- Data -------------------------------------------------------------------------------
 
@@ -598,5 +599,79 @@ export function AlbumPicker({ value, onChange }: { value: string | null; onChang
       {roots.map(folder)}
       {loose.map((a) => albumBtn(a, 0))}
     </div>
+  );
+}
+
+// ---- "Zu Album hinzufügen …" from the photo menu -------------------------------------------
+
+const addOpeners = new Set<(ids: string[]) => void>();
+/** Opens the album dialog for these photos (from the photo context menu). */
+export function openAddToAlbum(ids: string[]) {
+  for (const o of addOpeners) o(ids);
+}
+
+/** Mounted once in App: pick an album or name a new one, then the photos are added. */
+export function AddToAlbumHost() {
+  const [ids, setIds] = useState<string[] | null>(null);
+  const [albumId, setAlbumId] = useState<string | null>(null);
+  const [newName, setNewName] = useState("");
+  const [busy, setBusy] = useState(false);
+  const albums = useAlbums();
+  useEffect(() => {
+    const o = (x: string[]) => {
+      setIds(x);
+      setAlbumId(null);
+      setNewName("");
+    };
+    addOpeners.add(o);
+    return () => void addOpeners.delete(o);
+  }, []);
+  const close = () => !busy && setIds(null);
+  const album = albums.data?.find((a) => a.id === albumId);
+  const ok = !!ids?.length && (!!album || !!newName.trim());
+  const run = async () => {
+    if (!ids || !ok) return;
+    setBusy(true);
+    try {
+      await addToAlbum(ids, newName.trim() ? { newName: newName.trim() } : { id: album!.id, name: album!.name });
+      setIds(null);
+    } catch (e) {
+      toast((e as Error).message, "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal
+      open={!!ids}
+      onClose={close}
+      title={ids && ids.length > 1 ? `${ids.length} Fotos zu Album hinzufügen` : "Zu Album hinzufügen"}
+      footer={
+        <>
+          <Button variant="ghost" onClick={close}>
+            Abbrechen
+          </Button>
+          <Button variant="primary" onClick={run} disabled={!ok} loading={busy}>
+            Hinzufügen
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-3">
+        <AlbumPicker
+          value={newName.trim() ? null : albumId}
+          onChange={(id) => {
+            setAlbumId(id);
+            setNewName("");
+          }}
+        />
+        <Input
+          placeholder="… oder neues Album"
+          value={newName}
+          onChange={(e) => setNewName(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && void run()}
+        />
+      </div>
+    </Modal>
   );
 }

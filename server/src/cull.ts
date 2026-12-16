@@ -97,13 +97,29 @@ export function cullRoutes(app: Hono) {
     return c.json({ ok: true, count: entries.length });
   });
 
-  /** Moves photos to the Immich trash (restorable there); their flags go away. */
+  /**
+   * Moves photos to the Immich trash (restorable there). Their flag is cleared; focus score and picture
+   * signature stay, so a restored photo needs no new measurement.
+   */
   app.post("/api/assets/trash", async (c) => {
     const ids = cleanIds(((await c.req.json()) as { ids?: unknown }).ids);
     if (!ids.length) return c.json({ ok: true, count: 0 });
-    await immichJson("/assets", { method: "DELETE", json: { ids, force: false } });
-    const del = db.prepare("DELETE FROM asset_marks WHERE user_id = ? AND asset_id = ?");
-    for (const id of ids) del.run(uid(), id);
+    for (let i = 0; i < ids.length; i += 500) {
+      await immichJson("/assets", { method: "DELETE", json: { ids: ids.slice(i, i + 500), force: false } });
+    }
+    const upd = db.prepare("UPDATE asset_marks SET flag = 0 WHERE user_id = ? AND asset_id = ?");
+    for (const id of ids) upd.run(uid(), id);
+    return c.json({ ok: true, count: ids.length });
+  });
+
+  /** Favorite on/off, stored in Immich. */
+  app.put("/api/assets/favorite", async (c) => {
+    const body = (await c.req.json()) as { ids?: unknown; favorite?: unknown };
+    const ids = cleanIds(body.ids);
+    if (!ids.length) return c.json({ ok: true, count: 0 });
+    for (let i = 0; i < ids.length; i += 500) {
+      await immichJson("/assets", { method: "PUT", json: { ids: ids.slice(i, i + 500), isFavorite: body.favorite === true } });
+    }
     return c.json({ ok: true, count: ids.length });
   });
 

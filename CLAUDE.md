@@ -107,9 +107,13 @@
   Prüfen/Vorsortieren; Lupe/Vergleich kehren über `back` dorthin zurück. Eigenes Kontextmenü (`ContextMenu.tsx`,
   Rechtsklick bzw. lange drücken), `img` ohne iOS-Callout; `body` ist `position: fixed`. Filterleiste wirkt über `visibleAssets` (gecacht) auf
   Raster, Filmstreifen und Tasten. Schärfe (`lib/sharpness.ts`) misst der Browser an der Immich-Vorschau (Laplace
-  in den schärfsten Kacheln, 1024 px), gespeichert in `asset_marks.sharp`. Serien = gleiche Kamera, ≤ 3 s Abstand, getrennt
-  bei anderem Bildinhalt (16×16-Signatur + Farbigkeit in `asset_marks.sig`, `sigDistance` > 0,3; s/w ≠ Farbe);
-  „unscharf?“ relativ zum Schärfsten der Serie (< 60 %), sonst absolut (`BLUR_ABS`). Abgelehnte → Immich-Papierkorb.
+  in den schärfsten Kacheln, 1024 px), gespeichert in `asset_marks.sharp`. Serien = gleiche Kamera; ≤ 3 s Abstand (Serienbild) gehört dazu, außer `sigDistance` > 0,6; bis 30 s nur bei
+  gemessener Ähnlichkeit (≤ 0,4 zum Vorgänger, ≤ 0,55 zum ersten Foto der Serie). Getrennt bei anderem Bildinhalt (16×16-Signatur + Farbigkeit in `asset_marks.sig`, `sigDistance` > 0,3; s/w ≠ Farbe);
+  „unscharf?“ relativ zum Schärfsten der Serie (< 60 %), sonst absolut (`BLUR_ABS`). Abgelehnte → Immich-Papierkorb. Die Serien-Übersicht misst das ganze
+  Album (Fortschrittsbalken, 4 parallel). Papierkorb aus jedem Foto-Menü bzw. Entf/⌫/⌘⌫ (`trashPhotos`, ab 10 Fotos
+  Rückfrage, Rückgängig stellt per `/api/assets/restore` wieder her; Schärfe/Signatur bleiben). Außerdem im Menü:
+  Favorit (F, `/api/assets/favorite`), Zu Album hinzufügen (`AddToAlbumHost`), im Album „Aus Album entfernen“,
+  „Ganze Serie auswählen“. Rückgängig-Stapel = Schritte mit `revert()`.
 - Papierkorb: Katalog-Eintrag „Papierkorb“ (Scope `trash`, Suche mit `withDeleted` + `trashedAfter`, ohne `visibility`).
   Nur Ansehen + Wiederherstellen (`POST /api/assets/restore` → Immich `/trash/restore/assets`, setzt `finalized.trashed`
   zurück); kein endgültiges Löschen in Immerse. Frist aus Immich `/server/config` `trashDays`. Antippen öffnet hier die Lupe.
