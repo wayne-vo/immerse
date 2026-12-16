@@ -25,6 +25,7 @@ import {
   ArchiveRestore,
 } from "lucide-react";
 import { api, type AssetInfo, type LibAsset } from "../lib/api";
+import { openInfo } from "../components/PhotoInfo";
 import { scopeTitle } from "../lib/assets";
 import { pasteSettings } from "../lib/actions";
 import { getState, pruneSelection, selectClick, setState, targets, useApp, visibleAssets } from "../lib/store";
@@ -476,8 +477,11 @@ function InfoSection() {
             {info.width} × {info.height}
           </div>
         )}
-        <div className="flex items-center gap-2 pt-1">
+        <div className="flex items-center gap-3 pt-1">
           {info.favorite && <Star className="size-3.5 fill-warning text-warning" />}
+          <button type="button" className="text-accent hover:underline" onClick={() => openInfo(info.id)}>
+            Alle Aufnahmedaten (I)
+          </button>
           {info.immichLink && (
             <a href={info.immichLink} target="_blank" rel="noreferrer" className="text-accent hover:underline">
               In Immich öffnen

@@ -5,6 +5,7 @@ import { api, type AuthState, type Status } from "./lib/api";
 import { setState, useApp } from "./lib/store";
 import { useScopeAssets } from "./lib/assets";
 import { FinalizeHost, JobsPanel, SettingsDialog } from "./components/dialogs";
+import { InfoHost, toggleInfo } from "./components/PhotoInfo";
 import { Button, cn, IconButton, Toaster } from "./components/ui";
 import { ImportDialog, openImport } from "./components/ImportDialog";
 import { useLayout } from "./lib/layout";
@@ -55,13 +56,14 @@ function Shell() {
     if (status.data && !status.data.configured) setState({ settingsOpen: true });
   }, [status.data]);
 
-  // Global module shortcuts: G = grid (library), D = develop.
+  // Global shortcuts: G = grid (library), D = develop, I = photo info.
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
       if ((e.target as HTMLElement)?.closest("input, textarea, [contenteditable]")) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.key === "g") setState({ module: "library", view: "grid" });
       if (e.key === "d") setState((s) => (s.current ? { module: "develop", view: "grid" } : {}));
+      if (e.key === "i") toggleInfo();
     };
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
@@ -137,6 +139,7 @@ function Shell() {
       <SettingsDialog open={settingsOpen} onClose={() => setState({ settingsOpen: false })} />
       <JobsPanel />
       <FinalizeHost />
+      <InfoHost />
       <ImportDialog />
       <Toaster />
     </div>

@@ -62,6 +62,52 @@ export interface AssetInfo extends LibAsset {
   immichLink: string | null;
 }
 
+/** Shooting data of a photo (Immich EXIF + details read by exiftool on the server). */
+export interface PhotoMeta {
+  id: string;
+  name: string;
+  raw: boolean;
+  format: string | null;
+  /** Local time of the shot (as recorded, shown without conversion). */
+  date: string;
+  timeZone: string | null;
+  camera: string | null;
+  lens: string | null;
+  focalLength: number | null;
+  focal35: number | null;
+  fNumber: number | null;
+  exposureTime: string | null;
+  iso: number | null;
+  bias: number | null;
+  program: string | null;
+  exposureMode: string | null;
+  metering: string | null;
+  flash: string | null;
+  whiteBalance: string | null;
+  focusMode: string | null;
+  afArea: string | null;
+  drive: string | null;
+  shutter: string | null;
+  stabilizer: string | null;
+  distance: string | null;
+  colorSpace: string | null;
+  width: number | null;
+  height: number | null;
+  fileSize: number | null;
+  serial: string | null;
+  lensSerial: string | null;
+  shutterCount: number | null;
+  software: string | null;
+  artist: string | null;
+  copyright: string | null;
+  description: string | null;
+  rating: number | null;
+  favorite: boolean;
+  place: { city: string | null; state: string | null; country: string | null; lat: number | null; lon: number | null } | null;
+  immichLink: string | null;
+  detailed: boolean;
+}
+
 export interface LensInfo {
   exif: { lens: string | null; camera: string | null; focal: number | null; fNumber: number | null };
   cropFactor: number | null;

@@ -114,6 +114,13 @@ export interface ImmichAsset {
     dateTimeOriginal?: string | null;
     exifImageWidth?: number | null;
     exifImageHeight?: number | null;
+    fileSizeInByte?: number | null;
+    timeZone?: string | null;
+    latitude?: number | null;
+    longitude?: number | null;
+    city?: string | null;
+    state?: string | null;
+    country?: string | null;
   } | null;
 }
 

@@ -26,6 +26,10 @@ export interface AppState {
   /** Where the loupe and compare go back to (the series overview opens them too). */
   back: "grid" | "series";
   compareIds: string[];
+  /** Photo info card (shooting data), key I. */
+  infoOpen: boolean;
+  /** Photo shown in the info card; null = follows `current`. */
+  infoId: string | null;
 }
 
 function loadScope(): Scope {
@@ -66,6 +70,8 @@ let state: AppState = {
   view: "grid",
   back: "grid",
   compareIds: [],
+  infoOpen: false,
+  infoId: null,
 };
 
 const subs = new Set<() => void>();
