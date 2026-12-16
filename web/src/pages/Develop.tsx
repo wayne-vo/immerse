@@ -442,6 +442,8 @@ export function Develop() {
   wheelRef.current = (e: WheelEvent) => {
     if (tool === "crop" || !src) return;
     if (e.ctrlKey || e.metaKey) {
+      // a WebKit trackpad pinch already zooms through the gesture events below
+      if (trackGesture.current) return e.preventDefault();
       e.preventDefault();
       const p = fromCentre(e.clientX, e.clientY);
       zoomAt(zvRef.current.s * Math.exp(-e.deltaY * 0.005), p.x, p.y);
@@ -451,18 +453,40 @@ export function Develop() {
       setZv(clampZ(z.s, z.x - e.deltaX, z.y - e.deltaY));
     }
   };
+  // Safari / iPad trackpad pinch: WebKit sends only gesture events (no touches, no Ctrl+wheel).
+  // A touch pinch sends them too, but that one runs through the pointer handlers (two pointers down).
+  type GestureEv = Event & { scale: number; clientX?: number; clientY?: number };
+  const trackGesture = useRef<{ s: number; x: number; y: number } | null>(null);
+  const gestureRef = useRef<(e: GestureEv) => void>(() => {});
+  gestureRef.current = (e: GestureEv) => {
+    e.preventDefault(); // keep Safari's own page zoom out of the photo
+    if (e.type === "gestureend") return void (trackGesture.current = null);
+    if (ptrs.current.size >= 2 || tool === "crop" || !src) return void (trackGesture.current = null);
+    if (e.type === "gesturestart" || !trackGesture.current) {
+      const p = e.clientX != null && e.clientY != null ? fromCentre(e.clientX, e.clientY) : { x: 0, y: 0 };
+      trackGesture.current = { s: zvRef.current.s / (e.type === "gesturestart" ? 1 : e.scale || 1), ...p };
+      multiAt.current = performance.now();
+      endHold();
+      if (e.type === "gesturestart") return;
+    }
+    const t = trackGesture.current;
+    if (!e.scale) return;
+    zoomAt(t.s * e.scale, t.x, t.y);
+    multiAt.current = performance.now();
+  };
   useEffect(() => {
     const el = viewRef.current!;
     const h = (e: WheelEvent) => wheelRef.current(e);
     el.addEventListener("wheel", h, { passive: false });
-    // Safari: keep its own page pinch out of the photo
-    const g = (e: Event) => e.preventDefault();
+    const g = (e: Event) => gestureRef.current(e as GestureEv);
     el.addEventListener("gesturestart", g);
     el.addEventListener("gesturechange", g);
+    el.addEventListener("gestureend", g);
     return () => {
       el.removeEventListener("wheel", h);
       el.removeEventListener("gesturestart", g);
       el.removeEventListener("gesturechange", g);
+      el.removeEventListener("gestureend", g);
     };
   }, []);
 
