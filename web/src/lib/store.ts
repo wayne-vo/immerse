@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 import type { LibAsset, Scope } from "./api";
 import type { Group, Recipe } from "./engine/recipe";
+import { applyFilters, DEFAULT_FILTERS, type Filters } from "./filters";
 
 export interface AppState {
   module: "library" | "develop";
@@ -16,6 +17,13 @@ export interface AppState {
   settingsOpen: boolean;
   /** Touch: taps select instead of opening the photo. */
   selectMode: boolean;
+  /** Library filter bar (flags, stars, edited, camera, series, focus). */
+  filters: Filters;
+  /** Culling: jump to the next photo after a rating or flag (like Caps Lock in Lightroom). */
+  autoAdvance: boolean;
+  /** Full-screen culling views over the library: one photo (loupe) or 2–4 side by side (compare). */
+  view: "grid" | "loupe" | "compare";
+  compareIds: string[];
 }
 
 function loadScope(): Scope {
@@ -45,6 +53,16 @@ let state: AppState = {
   rawOnly: localStorage.getItem("immerse.rawOnly") === "1",
   settingsOpen: false,
   selectMode: false,
+  filters: (() => {
+    try {
+      return { ...DEFAULT_FILTERS, ...JSON.parse(localStorage.getItem("immerse.filters") ?? "{}") } as Filters;
+    } catch {
+      return DEFAULT_FILTERS;
+    }
+  })(),
+  autoAdvance: localStorage.getItem("immerse.autoAdvance") === "1",
+  view: "grid",
+  compareIds: [],
 };
 
 const subs = new Set<() => void>();
@@ -55,6 +73,8 @@ export function setState(patch: Partial<AppState> | ((s: AppState) => Partial<Ap
   if ("scope" in p) localStorage.setItem("immerse.scope", JSON.stringify(state.scope));
   if ("clipboard" in p) localStorage.setItem("immerse.clipboard", JSON.stringify(state.clipboard));
   if ("rawOnly" in p) localStorage.setItem("immerse.rawOnly", state.rawOnly ? "1" : "0");
+  if ("filters" in p) localStorage.setItem("immerse.filters", JSON.stringify(state.filters));
+  if ("autoAdvance" in p) localStorage.setItem("immerse.autoAdvance", state.autoAdvance ? "1" : "0");
   subs.forEach((f) => f());
 }
 
@@ -70,9 +90,17 @@ export function useApp<T>(sel: (s: AppState) => T): T {
   );
 }
 
-/** Visible assets (respects the RAW filter). */
+let visMemo: { assets: LibAsset[]; rawOnly: boolean; filters: Filters; scope: Scope; out: LibAsset[] } | null = null;
+
+/** Visible assets: RAW switch, the "Bearbeitet" scope and the filter bar. Cached (stable for React). */
 export function visibleAssets(s: AppState) {
-  return s.rawOnly ? s.assets.filter((a) => a.raw) : s.assets;
+  const m = visMemo;
+  if (m && m.assets === s.assets && m.rawOnly === s.rawOnly && m.filters === s.filters && m.scope === s.scope) return m.out;
+  // "Bearbeitet" drops a photo as soon as it is reset (the list itself only reloads with the scope)
+  const base = s.assets.filter((a) => (!s.rawOnly || a.raw) && (s.scope.kind !== "edited" || a.edited));
+  const out = applyFilters(base, s.filters, s.assets);
+  visMemo = { assets: s.assets, rawOnly: s.rawOnly, filters: s.filters, scope: s.scope, out };
+  return out;
 }
 
 /** Selection handling like Lightroom: click = only this, ⌘/Ctrl = toggle, Shift = range. */
@@ -102,4 +130,12 @@ export function targets(): string[] {
   const s = state;
   if (s.selection.length) return s.selection;
   return s.current ? [s.current] : [];
+}
+
+/** Drops photos a filter hides from the selection (bulk actions only touch what is shown). */
+export function pruneSelection() {
+  const shown = new Set(visibleAssets(state).map((a) => a.id));
+  if (state.selection.every((id) => shown.has(id))) return;
+  const selection = state.selection.filter((id) => shown.has(id));
+  setState({ selection, current: state.current && shown.has(state.current) ? state.current : (selection[0] ?? visibleAssets(state)[0]?.id ?? null) });
 }

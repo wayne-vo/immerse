@@ -181,6 +181,17 @@ const migrations: (string | (() => void))[] = [
      last_used_at INTEGER
    );
    CREATE INDEX passkeys_user ON passkeys (user_id);`,
+
+  // v5: culling. Pick/reject flags live in Immerse (Immich has no such field), star ratings in Immich.
+  // sharp = focus score measured by the browser (Laplacian energy of the preview), null = not measured.
+  `CREATE TABLE asset_marks (
+     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+     asset_id TEXT NOT NULL,
+     flag INTEGER NOT NULL DEFAULT 0,
+     sharp REAL,
+     updated_at INTEGER NOT NULL,
+     PRIMARY KEY (user_id, asset_id)
+   );`,
 ];
 
 const version = (db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version;

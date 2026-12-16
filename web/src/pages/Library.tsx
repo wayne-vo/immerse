@@ -1,14 +1,35 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { Calendar, ChevronRight, Heart, Menu, PanelRight, Images, Loader2, SlidersHorizontal, Star } from "lucide-react";
-import { api, type AssetInfo } from "../lib/api";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  Calendar,
+  ChevronRight,
+  Columns2,
+  Crosshair,
+  Filter,
+  Heart,
+  Menu,
+  PanelRight,
+  Images,
+  Layers,
+  Loader2,
+  Maximize,
+  ScanEye,
+  SlidersHorizontal,
+  Star,
+  Trash2,
+} from "lucide-react";
+import { api, type AssetInfo, type LibAsset } from "../lib/api";
 import { scopeTitle } from "../lib/assets";
 import { pasteSettings } from "../lib/actions";
-import { getState, selectClick, setState, targets, useApp, visibleAssets } from "../lib/store";
+import { getState, pruneSelection, selectClick, setState, targets, useApp, visibleAssets } from "../lib/store";
 import { BulkSection, PresetList, applyPreset, currentRecipeFromServer } from "../components/QuickPanel";
 import { Thumb } from "../components/Thumb";
 import { AlbumTree, ScopeItem } from "../components/Albums";
-import { Button, cn, IconButton, Section, Toggle } from "../components/ui";
+import { Button, cn, IconButton, Modal, Section, toast, Toggle } from "../components/ui";
+import { FlagButtons, Stars } from "../components/Cull";
+import { openCompare, setFlag, setRating, sortSeries, trashRejected } from "../lib/cull";
+import { DEFAULT_FILTERS, filtersActive, seriesMap, type Filters } from "../lib/filters";
+import { measure, onSharpProgress, sharpProgress } from "../lib/sharpness";
 import { useLayout } from "../lib/layout";
 
 export function Library() {
@@ -17,6 +38,7 @@ export function Library() {
   const [panel, setPanel] = useState(false);
   const right = (
     <>
+      <RatingSection />
       <InfoSection />
       <PresetList onApply={(p) => void applyPreset(p, targets())} />
       <BulkSection getCurrentRecipe={currentRecipeFromServer} />
@@ -138,8 +160,10 @@ function Grid({ onCatalog, onPanel, panelOpen }: { onCatalog?: () => void; onPan
   const scope = useApp((s) => s.scope);
   const all = useApp((s) => s.assets);
   const rawOnly = useApp((s) => s.rawOnly);
-  // "Bearbeitet" drops a photo as soon as it is reset (the list itself only reloads with the scope)
-  const list = useMemo(() => all.filter((a) => (!rawOnly || a.raw) && (scope.kind !== "edited" || a.edited)), [all, rawOnly, scope.kind]);
+  const filters = useApp((s) => s.filters);
+  const list = useApp(visibleAssets);
+  const series = useMemo(() => seriesMap(all), [all]);
+  const [filterOpen, setFilterOpen] = useState(layout !== "phone");
   const selection = useApp((s) => s.selection);
   const current = useApp((s) => s.current);
   const sel = useMemo(() => new Set(selection), [selection]);
@@ -170,8 +194,9 @@ function Grid({ onCatalog, onPanel, panelOpen }: { onCatalog?: () => void; onPan
   // keyboard: arrows move, Enter/D develops, ⌘A selects all, ⌘⇧V pastes
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
-      if ((e.target as HTMLElement)?.closest("input, textarea")) return;
+      if ((e.target as HTMLElement)?.closest("input, textarea, select")) return;
       const s = getState();
+      if (s.view !== "grid") return;
       const vis = visibleAssets(s);
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "a") {
         e.preventDefault();
@@ -241,6 +266,17 @@ function Grid({ onCatalog, onPanel, panelOpen }: { onCatalog?: () => void; onPan
             title="Miniaturgröße"
           />
         )}
+        {selection.length >= 2 && selection.length <= 4 && (
+          <IconButton title="Auswahl vergleichen (C)" onClick={() => openCompare(selection)}>
+            <Columns2 className="size-4" />
+          </IconButton>
+        )}
+        <IconButton title="Sichten: Vollbild mit Tasten bzw. Wischen (E)" disabled={!list.length} onClick={() => setState((s) => ({ view: "loupe", current: s.current && list.some((a) => a.id === s.current) ? s.current : (list[0]?.id ?? null) }))}>
+          <Maximize className="size-4" />
+        </IconButton>
+        <IconButton title="Filter" active={filterOpen || filtersActive(filters)} onClick={() => setFilterOpen(!filterOpen)}>
+          <Filter className="size-4" />
+        </IconButton>
         {touch && (
           <Button
             size="sm"
@@ -256,6 +292,7 @@ function Grid({ onCatalog, onPanel, panelOpen }: { onCatalog?: () => void; onPan
           </IconButton>
         )}
       </div>
+      {filterOpen && <FilterBar />}
       <div
         ref={ref}
         className="scroll-thin relative min-h-0 flex-1 overflow-y-auto"
@@ -272,6 +309,7 @@ function Grid({ onCatalog, onPanel, panelOpen }: { onCatalog?: () => void; onPan
                     a={a}
                     size={cell}
                     fill={layout === "phone"}
+                    series={series.get(a.id)}
                     selected={sel.has(a.id)}
                     current={a.id === current}
                     onClick={(e) => {
@@ -291,6 +329,11 @@ function Grid({ onCatalog, onPanel, panelOpen }: { onCatalog?: () => void; onPan
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-muted">
             <Images className="size-8 text-subtle" />
             <p>Keine Fotos{rawOnly ? " (Filter „Nur RAW“ ist an)" : ""}</p>
+            {filtersActive(filters) && !!all.length && (
+              <Button size="sm" onClick={() => (setState({ filters: DEFAULT_FILTERS }), pruneSelection())}>
+                Filter zurücksetzen
+              </Button>
+            )}
           </div>
         )}
       </div>
@@ -336,6 +379,201 @@ function InfoSection() {
           )}
         </div>
       </div>
+    </Section>
+  );
+}
+
+// ---- Culling --------------------------------------------------------------------------------
+
+const selectCls =
+  "h-7 rounded-lg border border-line bg-surface-2 px-2 text-[12px] text-fg outline-none focus:border-accent touch:h-9 touch:text-[14px]";
+
+function Chip({ active, onClick, title, children }: { active: boolean; onClick: () => void; title?: string; children: React.ReactNode }) {
+  return (
+    <button
+      type="button"
+      title={title}
+      onClick={onClick}
+      className={cn(
+        "flex h-7 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-[12px] font-semibold whitespace-nowrap transition touch:h-9 touch:text-[14px]",
+        active ? "border-accent bg-accent text-accent-fg" : "border-line bg-surface-2 text-muted hover:text-fg",
+      )}
+    >
+      {children}
+    </button>
+  );
+}
+
+/** Filter bar like Lightroom's library filter: flags, stars, edited, camera, series and focus. */
+function FilterBar() {
+  const qc = useQueryClient();
+  const f = useApp((s) => s.filters);
+  const all = useApp((s) => s.assets);
+  const shown = useApp(visibleAssets).length;
+  const progress = useSyncExternalStore(onSharpProgress, sharpProgress);
+  const [trashOpen, setTrashOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const cameras = useMemo(() => [...new Set(all.map((a) => a.camera).filter((c): c is string => !!c))].sort(), [all]);
+  const rejected = useMemo(() => all.filter((a) => a.flag === -1).length, [all]);
+  const series = useMemo(() => new Set([...seriesMap(all).values()].map((x) => x.key)).size, [all]);
+  const unmeasured = useMemo(() => all.filter((a) => a.sharp === null).length, [all]);
+  const layout = useLayout();
+  const set = (p: Partial<Filters>) => {
+    setState((s) => ({ filters: { ...s.filters, ...p } }));
+    pruneSelection();
+    // series and focus filters need the focus scores
+    if (p.bestOnly || p.blurry) measure(all.map((a) => a.id));
+  };
+  const preSort = async () => {
+    const inSeries = [...seriesMap(all).values()].flatMap((x) => x.ids);
+    if (all.some((a) => a.sharp === null && inSeries.includes(a.id))) {
+      measure(inSeries, true);
+      toast("Serien werden noch auf Schärfe geprüft – gleich nochmal tippen");
+      return;
+    }
+    const r = await sortSeries();
+    toast(r.series ? `${r.series} Serien: Schärfstes markiert, ${r.rejected} abgelehnt` : "Keine Serie mit unmarkierten Fotos", "success");
+  };
+  return (
+    <div className={cn("scroll-thin flex shrink-0 items-center gap-2 border-b border-line px-4 py-2 touch:px-3", layout === "phone" ? "overflow-x-auto" : "flex-wrap")}>
+      <select className={selectCls} value={f.flag} onChange={(e) => set({ flag: e.target.value as Filters["flag"] })} title="Markierung">
+        <option value="all">Alle Markierungen</option>
+        <option value="picked">Markiert</option>
+        <option value="unflagged">Unmarkiert</option>
+        <option value="keep">Ohne Abgelehnte</option>
+        <option value="rejected">Abgelehnt</option>
+      </select>
+      <select className={selectCls} value={f.rating} onChange={(e) => set({ rating: e.target.value })} title="Sterne">
+        <option value="all">Alle Sterne</option>
+        <option value="0">Ohne Sterne</option>
+        {[1, 2, 3, 4, 5].map((n) => (
+          <option key={`>=${n}`} value={`>=${n}`}>
+            {"★".repeat(n)}
+            {n < 5 ? " und mehr" : ""}
+          </option>
+        ))}
+        {[1, 2, 3, 4].map((n) => (
+          <option key={`=${n}`} value={`=${n}`}>
+            Genau {"★".repeat(n)}
+          </option>
+        ))}
+      </select>
+      <select className={selectCls} value={f.edited} onChange={(e) => set({ edited: e.target.value as Filters["edited"] })} title="Bearbeitung">
+        <option value="all">Alle (Bearbeitung)</option>
+        <option value="yes">Bearbeitet</option>
+        <option value="no">Unbearbeitet</option>
+      </select>
+      {cameras.length > 1 && (
+        <select className={selectCls} value={f.camera} onChange={(e) => set({ camera: e.target.value })} title="Kamera">
+          <option value="">Alle Kameras</option>
+          {cameras.map((c) => (
+            <option key={c} value={c}>
+              {c}
+            </option>
+          ))}
+        </select>
+      )}
+      {series > 0 && (
+        <Chip active={f.bestOnly} onClick={() => set({ bestOnly: !f.bestOnly })} title="Jede Serie nur mit ihrem schärfsten Foto zeigen">
+          <Layers className="size-3.5" />
+          Bestes je Serie
+        </Chip>
+      )}
+      <Chip active={f.blurry} onClick={() => set({ blurry: !f.blurry })} title="Nur Fotos zeigen, die unscharf wirken">
+        <ScanEye className="size-3.5" />
+        Unscharfe
+      </Chip>
+      {progress.left > 0 ? (
+        <span className="flex shrink-0 items-center gap-1.5 text-[12px] whitespace-nowrap text-subtle tabular-nums touch:text-[13px]">
+          <Loader2 className="size-3.5 animate-spin" />
+          Schärfe {progress.done}/{progress.done + progress.left}
+        </span>
+      ) : (
+        unmeasured > 0 && (
+          <Button size="sm" variant="ghost" icon={<ScanEye className="size-3.5" />} onClick={() => measure(all.map((a) => a.id))} title="Alle Fotos auf Schärfe prüfen (für Serien und Unschärfe-Hinweise)">
+            Schärfe prüfen
+          </Button>
+        )
+      )}
+      {series > 0 && (
+        <Button size="sm" variant="ghost" icon={<Crosshair className="size-3.5" />} onClick={() => void preSort()} title="In jeder Serie das schärfste Foto markieren und die übrigen ablehnen (nur unmarkierte Fotos)">
+          Serien vorsortieren
+        </Button>
+      )}
+      {filtersActive(f) && (
+        <Button size="sm" variant="ghost" onClick={() => (setState({ filters: DEFAULT_FILTERS }), pruneSelection())}>
+          Zurücksetzen
+        </Button>
+      )}
+      <span className="flex-1" />
+      {filtersActive(f) && <span className="shrink-0 text-[12px] whitespace-nowrap text-subtle tabular-nums">{shown} von {all.length}</span>}
+      {rejected > 0 && (
+        <Button size="sm" variant="danger" icon={<Trash2 className="size-3.5" />} onClick={() => setTrashOpen(true)}>
+          {rejected} Abgelehnte löschen
+        </Button>
+      )}
+      <Modal
+        open={trashOpen}
+        onClose={() => setTrashOpen(false)}
+        title="Abgelehnte löschen"
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setTrashOpen(false)}>
+              Abbrechen
+            </Button>
+            <Button
+              variant="danger"
+              loading={busy}
+              onClick={async () => {
+                setBusy(true);
+                try {
+                  const n = await trashRejected();
+                  toast(`${n} Fotos in den Immich-Papierkorb verschoben`, "success");
+                  void qc.invalidateQueries({ queryKey: ["months"] });
+                  void qc.invalidateQueries({ queryKey: ["albums"] });
+                  setTrashOpen(false);
+                } catch (e) {
+                  toast((e as Error).message, "error");
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            >
+              In den Papierkorb
+            </Button>
+          </>
+        }
+      >
+        <p className="text-[13px] text-muted touch:text-[15px]">
+          {rejected} abgelehnte {rejected === 1 ? "Foto kommt" : "Fotos kommen"} in den Papierkorb von Immich. Dort lassen sie sich wiederherstellen, bis Immich
+          den Papierkorb leert.
+        </p>
+      </Modal>
+    </div>
+  );
+}
+
+/** Stars and flags for the selection (or the current photo), e.g. on the iPad in select mode. */
+function RatingSection() {
+  const selection = useApp((s) => s.selection);
+  const current = useApp((s) => s.current);
+  const all = useApp((s) => s.assets);
+  const list = useMemo(() => {
+    const set = new Set(selection.length ? selection : current ? [current] : []);
+    return all.filter((a) => set.has(a.id));
+  }, [selection, current, all]);
+  if (!list.length) return null;
+  const same = <T,>(f: (a: LibAsset) => T) => (list.every((a) => f(a) === f(list[0])) ? f(list[0]) : null);
+  const rating = same((a) => a.rating ?? 0) ?? 0;
+  const flag = same((a) => a.flag) ?? 0;
+  const keys = list.map((a) => a.id);
+  return (
+    <Section title={list.length > 1 ? `Bewertung · ${list.length} Fotos` : "Bewertung"} id="rating">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <Stars value={rating} onChange={(n) => void setRating(keys, n)} />
+        <FlagButtons value={flag} onChange={(f) => void setFlag(keys, f)} />
+      </div>
+      <p className="mt-1.5 text-[11px] text-subtle touch:text-[12.5px]">Sterne werden in Immich gespeichert. Tasten: 0–5, P, X, U</p>
     </Section>
   );
 }

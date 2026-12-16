@@ -44,10 +44,14 @@ export interface LibAsset {
   thumbhash: string | null;
   edited: number | null;
   rating: number | null;
+  /** 1 = picked, -1 = rejected, 0 = none. */
+  flag: number;
+  /** Focus score (see lib/sharpness.ts), null = not measured yet. */
+  sharp: number | null;
+  camera: string | null;
 }
 
 export interface AssetInfo extends LibAsset {
-  camera: string | null;
   lens: string | null;
   fNumber: number | null;
   exposureTime: string | null;
