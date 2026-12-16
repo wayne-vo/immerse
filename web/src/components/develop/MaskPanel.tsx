@@ -1,7 +1,7 @@
 import { Blend, Brush, CircleDashed, Cloud, Copy, Eraser, Eye, EyeOff, Loader2, Minus, Plus, RotateCcw, Sparkles, SquaresIntersect, Trash2, User, Users, X } from "lucide-react";
 import { MASK_ADJ, type Full, type Mask, type MaskAdj, type MaskComp } from "../../lib/engine/recipe";
 import { openMenu, type MenuEntry } from "../Menu";
-import { Button, cn, Slider, Toggle } from "../ui";
+import { Button, cn, Slider } from "../ui";
 import type { BrushOpts } from "./MaskOverlay";
 
 export type MaskKind = MaskComp["kind"];
@@ -46,6 +46,19 @@ const ADJ: { k: keyof MaskAdj; label: string; min: number; max: number; step?: n
   { k: "noise", label: "Rauschen reduzieren", min: 0, max: 100 },
 ];
 
+export type MaskView = "auto" | "always" | "off";
+const VIEW_LABEL: Record<MaskView, string> = { auto: "Auto", always: "Immer", off: "Aus" };
+
+/** reports a held slider until the pointer is let go anywhere (iOS may skip pointerup) */
+function holdSliders(on: (held: boolean) => void) {
+  on(true);
+  const up = () => {
+    on(false);
+    for (const t of ["pointerup", "pointercancel", "touchend", "touchcancel"]) window.removeEventListener(t, up, true);
+  };
+  for (const t of ["pointerup", "pointercancel", "touchend", "touchcancel"]) window.addEventListener(t, up, true);
+}
+
 const SUB = "mt-2 mb-1 text-[11px] font-semibold tracking-wide text-subtle uppercase touch:text-[12.5px]";
 
 export interface PeoplePick {
@@ -75,8 +88,11 @@ export function MaskPanel({
   busy,
   brush,
   setBrush,
-  show,
-  setShow,
+  view,
+  setView,
+  onSliding,
+  onAdjust,
+  onPeek,
   people,
   extSwitch,
 }: {
@@ -93,8 +109,14 @@ export function MaskPanel({
   busy: string | null;
   brush: BrushOpts;
   setBrush: (b: BrushOpts) => void;
-  show: boolean;
-  setShow: (v: boolean) => void;
+  view: MaskView;
+  setView: (v: MaskView) => void;
+  /** a slider is held: the overlay steps aside */
+  onSliding: (on: boolean) => void;
+  /** an adjustment changed: "auto" hides the overlay */
+  onAdjust: () => void;
+  /** hovering a mask row previews its overlay */
+  onPeek: (id: string | null) => void;
   people: PeoplePick | null;
   /** local / external switch for the AI selections */
   extSwitch?: React.ReactNode;
@@ -219,6 +241,8 @@ export function MaskPanel({
             {r.masks.map((m) => (
               <div
                 key={m.id}
+                onPointerEnter={(e) => e.pointerType === "mouse" && onPeek(m.id)}
+                onPointerLeave={() => onPeek(null)}
                 onContextMenu={(e) => {
                   e.preventDefault();
                   e.stopPropagation();
@@ -362,19 +386,33 @@ export function MaskPanel({
             </p>
           )}
 
-          <div className="flex items-center justify-between">
-            <span className="text-muted">Maske anzeigen</span>
-            <Toggle checked={show} onChange={setShow} />
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-muted">Überlagerung</span>
+            <div className="flex gap-1 rounded-lg bg-surface-2 p-0.5">
+              {(Object.keys(VIEW_LABEL) as MaskView[]).map((v) => (
+                <button
+                  key={v}
+                  onClick={() => setView(v)}
+                  className={cn("rounded-md px-2.5 py-1 font-semibold touch:py-1.5", view === v ? "bg-surface-3 text-fg" : "text-subtle")}
+                >
+                  {VIEW_LABEL[v]}
+                </button>
+              ))}
+            </div>
           </div>
+          {view === "auto" && <p className="-mt-1 text-subtle">Rot beim Auswählen und Zeichnen, weg sobald ein Regler bewegt wird.</p>}
 
-          <div>
+          <div onPointerDown={() => holdSliders(onSliding)}>
             <Slider
               label="Stärke"
               value={mask.amount}
               min={0}
               max={100}
               def={100}
-              onChange={(v) => upd({ ...mask, amount: v })}
+              onChange={(v) => {
+                onAdjust();
+                upd({ ...mask, amount: v });
+              }}
               onCommit={(v) => upd({ ...mask, amount: v }, `Stärke ${v}`)}
             />
             {ADJ.map((a) => (
@@ -387,7 +425,10 @@ export function MaskPanel({
                   max={a.max}
                   step={a.step ?? 1}
                   def={0}
-                  onChange={(v) => upd({ ...mask, adj: { ...mask.adj, [a.k]: v } })}
+                  onChange={(v) => {
+                    onAdjust();
+                    upd({ ...mask, adj: { ...mask.adj, [a.k]: v } });
+                  }}
                   onCommit={(v) => upd({ ...mask, adj: { ...mask.adj, [a.k]: v } }, `${mask.name}: ${a.label} ${v > 0 ? "+" : ""}${v}`)}
                 />
               </div>

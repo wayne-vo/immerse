@@ -54,7 +54,9 @@
   KI-Container, `SEGMENT_URL`): Motiv = ISNet (ONNX), Himmel/Personen = Mask2Former (COCO panoptisch), Modelle nach
   3 min Leerlauf entladen. Optional fal.ai SAM 3 (`/api/ext/masks`, Himmel/Personen, Schalter Lokal/fal.ai).
   „Personen im Hintergrund“ (Reparieren und Masken): nummerierte Kästen, Vorauswahl = alle bis auf die größten,
-  „Mit KI entfernen“ = je Person ein KI-Spot, ein Rückgängig-Schritt. Im Shader `toneMap` das `tanh`-Argument
+  „Mit KI entfernen“ = je Person ein KI-Spot, ein Rückgängig-Schritt. Rote Überlagerung (`maskView`): Auto (Standard,
+  sichtbar nach Auswählen/Anlegen/Zeichnen, weg sobald ein Masken-Regler bewegt wird), Immer, Aus; solange ein Regler
+  gehalten wird nie; Maus über einer Maske in der Liste zeigt sie kurz. Im Shader `toneMap` das `tanh`-Argument
   begrenzen (sonst NaN = schwarze Flecken bei starker Belichtung).
 - Externe KI (`server/src/external.ts`): bevorzugt fal.ai (Entfernen: `fal-ai/flux-pro/v1/erase`, ≤ 4 MP, ~3–4 Cent; mit Wunsch-Text `fal-ai/flux-pro/v1/fill` – Fill malt sonst Objekte hinein; synchron, Bild + Maske als
   Data-URI, Maske weiß = füllen, Fill 0,05 $ je angefangenem MP, ≤ 2 MP, Größen in 16er-Schritten; Guthaben
