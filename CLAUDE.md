@@ -60,6 +60,12 @@
   Radien relativ zur Bildgröße (`fullLong`), nicht in festen Pixeln.
   Rauschreduzierung (`detail.noise`/`colorNoise`, Pass 2 vor dem Schärfen): bilateral 5×5, Schrittweite
   ~1,2 Vollbild-Pixel; wirkt erst bei 1:1 voll.
+- Ton-Pipeline (Pass 1, wie Lightroom): Belichtung/WB szenen-linear ohne Kappen, Lichter/Tiefen/Kontrast/
+  Struktur/Klarheit in Blendenstufen (log2-Luminanz) auf einer kantenbewahrenden Basisschicht (Pyramide hat
+  `.r` linear, `.g` log2), erst danach filmischer Übergang `tone()` zum Bildschirm (Weiß = Weißpunkt `W`,
+  Farbton bleibt, Gamut per Entsättigung). RAW: Grundbelichtung `RAW_BASELINE_EV`, Weißpunkt `RAW_WHITE`
+  (Spielraum über 1,0 für Lichter), Basiskurve. JPEG ohne Regler = unverändert (W = 1, Identität).
+  Nie wieder Lichter/Tiefen auf bereits gekapptem Bildschirmbild rechnen.
 - Objektivkorrektur (`web/src/lib/engine/lens.ts`, Server `lens.ts`): Lensfun-Auszug `server/lensfun/lensfun.json`
   (Skript `server/scripts/lensfun.mjs`, CC BY-SA 3.0). Server wählt das Objektiv aus EXIF (oder `lens.name`),
   interpoliert nach Brennweite/Blende und rechnet in bildbezogene Polynome um (r = 1 an der Bildecke).

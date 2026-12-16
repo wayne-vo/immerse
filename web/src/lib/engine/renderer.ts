@@ -2,10 +2,11 @@
  * The rendering engine (WebGL2). The same code renders the on-screen preview and the final JPEG,
  * so what you see is what gets exported.
  *
- *  pass 0  luminance pyramid of the source (1/2 … 1/32) – local averages for clarity, texture, dehaze
- *          and the local highlight/shadow masks
- *  pass 1  colour and tone in source space: white balance, exposure, highlight roll-off, base curve,
- *          dehaze, whites/blacks, highlights/shadows, contrast, texture/clarity, tone curve, HSL,
+ *  pass 0  luminance pyramid of the source (1/2 … 1/32): linear and log2 luminance – local averages
+ *          for texture, clarity, dehaze and the base layer of highlights/shadows
+ *  pass 1  colour and tone in source space: white balance and exposure (scene-linear, unclipped),
+ *          highlights/shadows/contrast/texture/clarity in stops, filmic roll-off to the display
+ *          (whites = its white point), base curve, dehaze, blacks, tone curve, HSL,
  *          vibrance/saturation → display-referred sRGB in a float texture (with mipmaps)
  *          (lens vignetting is corrected first, on the linear data)
  *  pass 2  geometry (crop/rotate/straighten via one affine matrix, then lens distortion and colour
@@ -20,12 +21,18 @@ import { lensParams, makeMapper, type LensParams, type LensProfile } from "./len
 import { HSL_BANDS, type Full } from "./recipe";
 import type { Source } from "./source";
 
+/** RAW look: baseline exposure (stops), white point of the roll-off (scene-linear) and base S-curve. */
+const RAW_BASELINE_EV = 1.5;
+const RAW_WHITE = 2.5;
+const RAW_BASE_CURVE = 0.32;
+
 const VS = `#version 300 es
 in vec2 p;
 out vec2 uv;
 void main() { uv = p * 0.5 + 0.5; gl_Position = vec4(p, 0.0, 1.0); }`;
 
-/** Downsample: 4 bilinear taps = 4×4 box; level 0 converts RGB → luminance. */
+/** Downsample: 4 bilinear taps = 4×4 box. Level 0 converts RGB → (linear luminance, log2 luminance);
+ *  the log channel averages to a geometric mean, the base layer for the local tone adjustments. */
 const FS_DOWN = `#version 300 es
 precision highp float;
 in vec2 uv;
@@ -33,27 +40,35 @@ uniform sampler2D tex;
 uniform vec2 texel;
 uniform bool first;
 out vec4 o;
-float l(vec2 q) {
+vec2 l(vec2 q) {
   vec3 c = texture(tex, q).rgb;
-  return first ? dot(c, vec3(0.2126, 0.7152, 0.0722)) : c.r;
+  if (!first) return c.rg;
+  float y = max(dot(c, vec3(0.2126, 0.7152, 0.0722)), 0.0);
+  return vec2(y, log2(max(y, 1.0e-5)));
 }
 void main() {
   vec2 d = texel * 0.5;
-  float v = (l(uv + vec2(-d.x, -d.y)) + l(uv + vec2(d.x, -d.y)) + l(uv + vec2(-d.x, d.y)) + l(uv + vec2(d.x, d.y))) * 0.25;
-  o = vec4(v, v, v, 1.0);
+  vec2 v = (l(uv + vec2(-d.x, -d.y)) + l(uv + vec2(d.x, -d.y)) + l(uv + vec2(-d.x, d.y)) + l(uv + vec2(d.x, d.y))) * 0.25;
+  o = vec4(v, 0.0, 1.0);
 }`;
 
+/**
+ * Tone and colour, Lightroom style: exposure, highlights, shadows, contrast, texture and clarity work
+ * on scene-referred linear data (values above 1 still hold detail) in stops (log2 luminance). Highlights
+ * and shadows move an edge-aware local base layer, so local contrast survives; only then a filmic
+ * roll-off maps the scene to the display (whites set its white point), keeping the hue.
+ */
 const FS_COLOR = `#version 300 es
 precision highp float;
 in vec2 uv;
 uniform sampler2D src;
-uniform sampler2D blurT;   // ~1/4  (texture)
-uniform sampler2D blurC;   // ~1/16 (clarity, local masks)
+uniform sampler2D blurT;   // ~1/4  (texture, base layer)
+uniform sampler2D blurC;   // ~1/16 (clarity, base layer)
 uniform sampler2D blurD;   // ~1/32 (dehaze)
 uniform sampler2D lut;
-uniform bool neutral;
+uniform bool neutral;      // "before": no adjustments
 uniform vec3 wbMul;
-uniform float uBaseGain;
+uniform float uBaseGain, uWhitePt;
 uniform float uExp, uCon, uHigh, uShad, uWhite, uBlack, uTex, uClar, uDehaze, uVib, uSat, uBase;
 uniform float hueC[8], hueW[8], hHue[8], hSat[8], hLum[8];
 uniform bool vigOn;        // lens vignetting correction
@@ -63,19 +78,26 @@ uniform vec2 srcPx;
 out vec4 o;
 
 const vec3 LW = vec3(0.2126, 0.7152, 0.0722);
+const float MG = -2.4739;  // log2(0.18), middle grey
 float luma(vec3 c) { return dot(c, LW); }
 
 float enc(float x) { x = max(x, 0.0); return x <= 0.0031308 ? 12.92 * x : 1.055 * pow(x, 1.0 / 2.4) - 0.055; }
 vec3 enc3(vec3 c) { return vec3(enc(c.r), enc(c.g), enc(c.b)); }
 
-// Soft shoulder on linear luminance: highlights roll off instead of clipping hard.
-float shoulder(float l) {
-  const float k = 0.78;
-  if (l <= k) return l;
-  return k + (1.0 - k) * (1.0 - exp(-(l - k) / (1.0 - k)));
+// smooth max(t, 0)
+float smax0(float t) { return 0.5 * (t + sqrt(t * t + 0.25)); }
+
+// Filmic roll-off of scene-linear luminance: identity below the knee, smooth (C1) shoulder that reaches 1
+// exactly at the white point W (W = 1 and no exposure change leaves an 8-bit image untouched).
+float tone(float x, float W) {
+  float k = min(0.5, W * 0.6);
+  if (x <= k) return x;
+  float t = (x - k) / (1.0 - k);
+  float w = (W - k) / (1.0 - k);
+  return min(k + (1.0 - k) * t * (1.0 + t / (w * w)) / (1.0 + t), 1.0);
 }
 
-// S-curve around the middle, used for contrast and the RAW base curve.
+// S-curve around the middle, used for the RAW base curve.
 float scurve(float x, float k) {
   x = clamp(x, 0.0, 1.0);
   if (k >= 0.0) {
@@ -106,18 +128,9 @@ vec3 curveLookup(vec3 p) {
 }
 
 void main() {
-  vec3 c = texture(src, uv).rgb * uBaseGain;
-  if (neutral) {
-    // "Before": just the developed image with the base curve (what the camera would show).
-    float l0 = luma(c);
-    float s0 = l0 > 1e-5 ? shoulder(l0) / l0 : 1.0;
-    vec3 p0 = enc3(c * s0);
-    o = vec4(vec3(scurve(p0.r, uBase), scurve(p0.g, uBase), scurve(p0.b, uBase)), 1.0);
-    return;
-  }
-
-  float gain = exp2(uExp);
-  float wbl = luma(wbMul);
+  vec3 c = max(texture(src, uv).rgb, 0.0) * uBaseGain;
+  float gain = neutral ? 1.0 : exp2(uExp);
+  vec3 wb = neutral ? vec3(1.0) : wbMul;
   // lens vignetting: brighten towards the corners (r = 1 at the corner); smooth, so it also applies
   // to the local averages below
   if (vigOn) {
@@ -126,29 +139,59 @@ void main() {
     float v = 1.0 + r2 * (vigK.x + r2 * (vigK.y + r2 * vigK.z));
     gain *= pow(1.0 / max(v, 0.05), vigAmt) * exp2(vigMan * r2);
   }
-  c *= wbMul * gain;
+  c *= wb * gain;
 
-  // local averages (luminance), same white balance/exposure applied
-  float lt = texture(blurT, uv).r * wbl * gain * uBaseGain;
-  float lc = texture(blurC, uv).r * wbl * gain * uBaseGain;
-  float ld = texture(blurD, uv).r * wbl * gain * uBaseGain;
+  // local averages with the same white balance/exposure: .r linear luminance, .g log2 luminance
+  float lin = luma(wb) * gain * uBaseGain;
+  float lg = log2(max(lin, 1.0e-6));
+  float eT = texture(blurT, uv).g + lg;
+  float eC = texture(blurC, uv).g + lg;
+  float ld = texture(blurD, uv).r * lin;
 
-  // highlight roll-off, keeping hue
-  float l = luma(c);
-  if (l > 1e-5) c *= shoulder(l) / l;
+  float Y = max(luma(c), 1.0e-6);
+  float e = log2(Y);
+  float e2 = e;
+  float W = uWhitePt;
+  if (!neutral) {
+    // edge-aware base layer: across strong edges it falls back to the pixel itself (no halos)
+    float gT = exp(-0.5 * (eT - e) * (eT - e));
+    float gC = exp(-0.5 * (eC - e) * (eC - e) / 1.44);
+    float b = mix(e, eT, gT) * 0.35 + mix(e, eC, gC) * 0.65;
+    // highlights: compress (−) or stretch (+) the tones above middle grey, shadows: lift (+) or
+    // deepen (−) the tones below it – measured on the base layer, the detail on top is kept
+    float d = uHigh * (uHigh < 0.0 ? 0.7 : 0.35) * smax0(b - (MG + 0.3));
+    d += uShad * (uShad > 0.0 ? 0.65 : 0.35) * smax0((MG - 0.5) - b);
+    e2 += d;
+    // contrast in stops around middle grey (the roll-off below keeps the ends soft)
+    e2 = MG + (e2 - MG) * (1.0 + uCon * (uCon > 0.0 ? 0.35 : 0.3));
+    // texture (fine) and clarity (coarse) local contrast, strongest in the midtones
+    float mid = exp(-0.5 * pow((e2 - MG) / 2.2, 2.0));
+    e2 += clamp(e - eT, -1.0, 1.0) * uTex * 0.9 * mid;
+    e2 += clamp(e - eC, -1.5, 1.5) * uClar * 0.75 * mid;
+    // whites move the white point of the roll-off
+    W *= exp2(-uWhite * 1.3);
+  }
+  c *= exp2(e2 - e);
+
+  // roll-off to the display, keeping the hue; then desaturate just enough to fit the gamut
+  float Yc = max(luma(c), 1.0e-6);
+  float Yt = tone(Yc, W);
+  c *= Yt / Yc;
   float mx = max(c.r, max(c.g, c.b));
-  if (mx > 1.0) c = mix(c, vec3(luma(c)), clamp((mx - 1.0) * 1.5, 0.0, 1.0));
-
+  if (mx > 1.0) c = Yt + (c - Yt) * clamp((1.0 - Yt) / max(mx - Yt, 1.0e-5), 0.0, 1.0);
   vec3 p = enc3(c);
-  float pt = enc(shoulder(lt));
-  float pc = enc(shoulder(lc));
-  float pd = enc(shoulder(ld));
+  float pd = enc(tone(ld, W));
 
   // RAW base curve (a camera-like look instead of flat linear data)
   if (uBase > 0.0) {
     p = vec3(scurve(p.r, uBase), scurve(p.g, uBase), scurve(p.b, uBase));
-    pt = scurve(pt, uBase); pc = scurve(pc, uBase); pd = scurve(pd, uBase);
+    pd = scurve(pd, uBase);
   }
+  if (neutral) {
+    o = vec4(clamp(p, 0.0, 1.0), 1.0);
+    return;
+  }
+  if (uClar != 0.0) p = mix(vec3(luma(p)), p, 1.0 + uClar * 0.12);
 
   // dehaze: remove a veil proportional to the large-scale brightness
   if (uDehaze > 0.0) {
@@ -160,31 +203,9 @@ void main() {
     p = mix(p, vec3(pd * 0.6 + 0.35), -uDehaze * 0.45);
   }
 
-  // whites / blacks: move the end points
+  // blacks: move the black point (− crushes, + lifts)
   float bl = -uBlack * 0.1;
-  float wh = 1.0 - uWhite * 0.18;
-  p = (p - bl) / (wh - bl);
-
-  // highlights / shadows on luminance, masks mix local and pixel brightness (less halo, less flattening)
-  float L = max(luma(p), 1e-4);
-  float Lm = clamp(mix(L, (pc - bl) / (wh - bl), 0.6), 0.0, 1.0);
-  float shM = 1.0 - smoothstep(0.0, 0.6, Lm);
-  float hiM = smoothstep(0.4, 1.0, Lm);
-  float L2 = L;
-  L2 += uShad * 0.5 * shM * (uShad > 0.0 ? (1.0 - L2) * 0.8 : L2);
-  L2 += uHigh * 0.5 * hiM * (uHigh > 0.0 ? (1.0 - L2) : L2 * 0.9);
-
-  // contrast around the middle grey
-  L2 = scurve(L2, uCon * 0.9);
-
-  // texture (fine) and clarity (coarse) local contrast, strongest in the midtones
-  float mid = 1.0 - pow(abs(L2 - 0.5) * 2.0, 2.0);
-  L2 += (L - (pt - bl) / (wh - bl)) * uTex * 1.2 * mid;
-  L2 += (L - (pc - bl) / (wh - bl)) * uClar * 1.1 * mid;
-  L2 = max(L2, 0.0);
-  p *= L2 / L;
-  // clarity also adds a bit of saturation like in Lightroom
-  if (uClar != 0.0) p = mix(vec3(luma(p)), p, 1.0 + uClar * 0.12);
+  p = max((p - bl) / (1.0 - bl), 0.0);
 
   // tone curve
   p = curveLookup(p);
@@ -570,8 +591,12 @@ export class Renderer {
     gl.uniform1i(P.u("neutral"), before ? 1 : 0);
     // RAW: base curve and a baseline exposure (like Lightroom's camera profiles), so an untouched RAW
     // looks roughly like the camera JPEG instead of flat and dark linear data.
-    gl.uniform1f(P.u("uBase"), this.src?.kind === "raw" ? 0.32 : 0);
-    gl.uniform1f(P.u("uBaseGain"), this.src?.kind === "raw" ? Math.pow(2, 0.6) : 1);
+    // The LibRaw development puts the sensor's white at ~0.5–0.8; the white point leaves ~1.3 stops of
+    // highlight headroom above 1.0 that highlights/whites can pull back.
+    const raw = this.src?.kind === "raw";
+    gl.uniform1f(P.u("uBase"), raw ? RAW_BASE_CURVE : 0);
+    gl.uniform1f(P.u("uBaseGain"), raw ? Math.pow(2, RAW_BASELINE_EV) : 1);
+    gl.uniform1f(P.u("uWhitePt"), raw ? RAW_WHITE : 1);
     gl.uniform1f(P.u("uExp"), b.exposure);
     gl.uniform1f(P.u("uCon"), b.contrast / 100);
     gl.uniform1f(P.u("uHigh"), b.highlights / 100);
