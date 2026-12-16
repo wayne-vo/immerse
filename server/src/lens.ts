@@ -11,7 +11,7 @@
  */
 import fs from "node:fs";
 import type { Hono } from "hono";
-import { immichJson, type ImmichAsset } from "./immich.js";
+import { cameraName, immichJson, type ImmichAsset } from "./immich.js";
 
 type Dist = [number, "p", number, number, number] | [number, "3", number] | [number, "5", number, number];
 interface Lens {
@@ -195,7 +195,7 @@ export function lensRoutes(app: Hono) {
       .map((l) => l.n)
       .sort((x, y) => x.localeCompare(y, "de", { numeric: true }));
     return c.json({
-      exif: { lens: e.lensModel ?? null, camera: [e.make, e.model].filter(Boolean).join(" ") || null, focal: e.focalLength ?? null, fNumber: e.fNumber ?? null },
+      exif: { lens: e.lensModel ?? null, camera: cameraName(e.make, e.model), focal: e.focalLength ?? null, fNumber: e.fNumber ?? null },
       cropFactor: cam?.[2] ?? null,
       profile: lens ? profile(lens, e.focalLength ?? null, e.fNumber ?? null, cam?.[2] ?? null) : null,
       choices,

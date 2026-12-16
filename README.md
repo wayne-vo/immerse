@@ -25,10 +25,14 @@ zurück nach Immich gelegt. Das RAW wandert danach in den Immich-Papierkorb.
   zeigt das Original), iPhone mit Werkzeugleiste unten, Reglern im Blatt darüber und Wischen zum Blättern
 - **Entwickeln** (Lightroom-Layout): Weißabgleich, Belichtung, Kontrast, Lichter, Tiefen, Weiß, Schwarz,
   Struktur, Klarheit, Dunst entfernen, Dynamik, Sättigung, Gradationskurve (RGB + Kanäle), HSL für 8
-  Farbbereiche, Schärfen, Vignette, Körnung, Freistellen/Drehen/Spiegeln/Ausrichten, Bereichsreparatur
+  Farbbereiche, Schärfen, Rauschreduzierung, Objektivkorrektur, Vignette, Körnung, Freistellen/Drehen/Spiegeln/Ausrichten, Bereichsreparatur
   (Entfernen wie ein Retuschepinsel für Pickel und Flecken, Reparieren, Kopieren, optional KI: Objekt antippen
   oder übermalen und entfernen lassen), Zoom per Pinch, Doppeltippen,
   Strg+Mausrad oder Z, Histogramm, Vorher/Nachher, Verlauf mit Rückgängig
+- **Objektivkorrektur**: Verzeichnung, Vignettierung und Farbsäume des Objektivs per Profil aus der
+  [Lensfun](https://github.com/lensfun/lensfun)-Datenbank (Objektiv aus den Fotodaten oder von Hand gewählt,
+  Stärke einstellbar), dazu manuelle Regler für Objektive ohne Profil. Lensfun-Daten: CC BY-SA 3.0, siehe
+  `server/lensfun/README.md`
 - **Massenbearbeitung**: Einstellungen kopieren/einfügen, synchronisieren auf die Auswahl, „Vorherige“,
   Presets (mit Auswahl der Gruppen)
 - **Finalisieren**: JPEG in voller Auflösung, EXIF des Originals (exiftool), Upload als neues Asset,

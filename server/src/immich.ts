@@ -141,3 +141,9 @@ export const isRawName = (name: string) => RAW_EXT.has(extOf(name));
 
 /** Image formats every browser decodes directly (otherwise Immich's full-size JPEG is used). */
 export const isWebImage = (name: string) => ["jpg", "jpeg", "png", "webp", "avif", "gif"].includes(extOf(name));
+
+/** "Canon" + "Canon EOS R10" → "Canon EOS R10" (many cameras repeat the maker in the model). */
+export function cameraName(make?: string | null, model?: string | null) {
+  if (make && model?.toLowerCase().startsWith(make.toLowerCase().split(/\s/)[0])) return model;
+  return [make, model].filter(Boolean).join(" ") || null;
+}

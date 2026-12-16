@@ -15,7 +15,7 @@ import { aiRoutes } from "./ai.js";
 import { externalRoutes } from "./external.js";
 import { lensRoutes } from "./lens.js";
 import { libraryRoutes } from "./library.js";
-import { cleanUrl, immichFetch, immichJson, ImmichError, resolveBase, isRawName, isWebImage, type ImmichAlbum, type ImmichAsset } from "./immich.js";
+import { cameraName, cleanUrl, immichFetch, immichJson, ImmichError, resolveBase, isRawName, isWebImage, type ImmichAlbum, type ImmichAsset } from "./immich.js";
 
 const app = new Hono();
 
@@ -183,7 +183,7 @@ app.get("/api/assets/:id/info", async (c) => {
   const s = getSettings(uid());
   return c.json({
     ...toLib(a, editedMap([a.id])),
-    camera: [e.make, e.model].filter(Boolean).join(" ") || null,
+    camera: cameraName(e.make, e.model),
     lens: e.lensModel ?? null,
     fNumber: e.fNumber ?? null,
     exposureTime: e.exposureTime ?? null,

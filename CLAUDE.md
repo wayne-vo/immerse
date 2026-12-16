@@ -55,6 +55,12 @@
   Radien relativ zur Bildgröße (`fullLong`), nicht in festen Pixeln.
   Rauschreduzierung (`detail.noise`/`colorNoise`, Pass 2 vor dem Schärfen): bilateral 5×5, Schrittweite
   ~1,2 Vollbild-Pixel; wirkt erst bei 1:1 voll.
+- Objektivkorrektur (`web/src/lib/engine/lens.ts`, Server `lens.ts`): Lensfun-Auszug `server/lensfun/lensfun.json`
+  (Skript `server/scripts/lensfun.mjs`, CC BY-SA 3.0). Server wählt das Objektiv aus EXIF (oder `lens.name`),
+  interpoliert nach Brennweite/Blende und rechnet in bildbezogene Polynome um (r = 1 an der Bildecke).
+  Vignettierung in Pass 1 (linear), Verzeichnung + Farbsäume in Pass 2 nach der Geo-Matrix: Geo arbeitet auf dem
+  korrigierten Bild, Spots bleiben in Original-Koordinaten. Overlays rechnen über `Renderer.mapper()` (nicht die
+  Affin-Matrix). Rezept-Gruppe `lens`, Standard aus (alte Rezepte unverändert).
 - Rezept-Format (`web/src/lib/engine/recipe.ts`) ist gespeichert – nur abwärtskompatibel erweitern
   (neue Felder mit Default in `DEF`, `full()` füllt fehlende auf). Gruppen = Einheit für Kopieren/Sync/Presets.
 - Immich-API: Version 3.x (`/api/search/metadata`, `/api/timeline/buckets`, Upload `POST /api/assets`
