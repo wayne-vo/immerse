@@ -142,7 +142,8 @@ export type Scope =
   | { kind: "month"; month: string }
   | { kind: "album"; id: string; name: string }
   | { kind: "edited" }
-  | { kind: "favorites" };
+  | { kind: "favorites" }
+  | { kind: "trash" };
 
 /** Bumped when the browser uploaded a new edited thumbnail (the recipe is saved before it, see Develop). */
 const thumbBust = new Map<string, number>();

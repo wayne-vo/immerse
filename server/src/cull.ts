@@ -106,4 +106,22 @@ export function cullRoutes(app: Hono) {
     for (const id of ids) del.run(uid(), id);
     return c.json({ ok: true, count: ids.length });
   });
+
+  /** Days until Immich empties its trash by itself (0 = moved photos are deleted right away). */
+  app.get("/api/trash/info", async (c) => {
+    const cfg = await immichJson<{ trashDays?: number }>("/server/config").catch(() => null);
+    return c.json({ days: typeof cfg?.trashDays === "number" ? cfg.trashDays : null });
+  });
+
+  /** Takes photos back out of the Immich trash. A finalized original then counts as kept again. */
+  app.post("/api/assets/restore", async (c) => {
+    const ids = cleanIds(((await c.req.json()) as { ids?: unknown }).ids);
+    if (!ids.length) return c.json({ ok: true, count: 0 });
+    for (let i = 0; i < ids.length; i += 500) {
+      await immichJson("/trash/restore/assets", { method: "POST", json: { ids: ids.slice(i, i + 500) } });
+    }
+    const upd = db.prepare("UPDATE finalized SET trashed = 0 WHERE user_id = ? AND asset_id = ?");
+    for (const id of ids) upd.run(uid(), id);
+    return c.json({ ok: true, count: ids.length });
+  });
 }

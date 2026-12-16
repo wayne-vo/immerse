@@ -165,7 +165,7 @@ function editedMap(ids: string[]) {
 }
 
 app.post("/api/assets/search", async (c) => {
-  const q = (await c.req.json()) as { albumId?: string; month?: string; page?: number; edited?: boolean; favorite?: boolean };
+  const q = (await c.req.json()) as { albumId?: string; month?: string; page?: number; edited?: boolean; favorite?: boolean; trash?: boolean };
   if (q.edited) {
     // Everything with a recipe, newest edit first.
     const rows = db.prepare("SELECT asset_id FROM recipes WHERE user_id = ? ORDER BY updated_at DESC LIMIT 1000").all(uid()) as { asset_id: string }[];
@@ -182,6 +182,12 @@ app.post("/api/assets/search", async (c) => {
     delete body.visibility;
   }
   if (q.favorite) body.isFavorite = true;
+  if (q.trash) {
+    // The Immich trash: only trashed assets, whatever their visibility (archived ones too).
+    delete body.visibility;
+    body.withDeleted = true;
+    body.trashedAfter = new Date(0).toISOString();
+  }
   if (q.month && /^\d{4}-\d{2}$/.test(q.month)) {
     const [y, m] = q.month.split("-").map(Number);
     body.takenAfter = new Date(Date.UTC(y, m - 1, 1)).toISOString();
@@ -191,7 +197,7 @@ app.post("/api/assets/search", async (c) => {
     method: "POST",
     json: body,
   });
-  const items = res.assets.items.filter((a) => a.type === "IMAGE");
+  const items = res.assets.items.filter((a) => a.type === "IMAGE" && (q.trash ? a.isTrashed !== false : !a.isTrashed));
   const meta = metaFor(items.map((a) => a.id));
   return c.json({ items: items.map((a) => toLib(a, meta)), nextPage: res.assets.nextPage ? Number(res.assets.nextPage) : null, total: res.assets.total });
 });

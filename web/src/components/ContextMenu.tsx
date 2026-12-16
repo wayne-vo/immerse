@@ -2,10 +2,10 @@
  * Context menu for photos (right click, or press and hold on the iPad/iPhone) instead of the browser's
  * "save image / share / copy" menu. Used by the grid, filmstrip, loupe, compare and the series overview.
  */
-import { CheckSquare, ClipboardCopy, ClipboardPaste, Columns2, ExternalLink, Flag, FlagOff, Layers, Maximize, RotateCcw, Send, SlidersHorizontal, Undo2 } from "lucide-react";
+import { ArchiveRestore, CheckSquare, ClipboardCopy, ClipboardPaste, Columns2, ExternalLink, Flag, FlagOff, Layers, Maximize, RotateCcw, Send, SlidersHorizontal, Undo2 } from "lucide-react";
 import { api, type AssetInfo } from "../lib/api";
 import { copySettings, DEFAULT_COPY_GROUPS, fetchRecipes, pasteSettings, resetMany } from "../lib/actions";
-import { openCompare, openLoupe, openSeries, setFlag, setRating } from "../lib/cull";
+import { openCompare, openLoupe, openSeries, restorePhotos, setFlag, setRating } from "../lib/cull";
 import { seriesMap } from "../lib/filters";
 import { getState, setState, visibleAssets } from "../lib/store";
 import { Stars } from "./Cull";
@@ -54,6 +54,22 @@ export function photoEntries(id: string): MenuEntry[] {
   const rating = sel.every((x) => (x.rating ?? 0) === (a.rating ?? 0)) ? (a.rating ?? 0) : 0;
   const flag = sel.every((x) => x.flag === a.flag) ? a.flag : 0;
   const inDevelop = s.module === "develop" && s.view === "grid";
+  if (s.scope.kind === "trash")
+    return [
+      { heading: many ? `${ids.length} Fotos` : a.name },
+      { label: many ? `Wiederherstellen (${ids.length})` : "Wiederherstellen", icon: <ArchiveRestore />, onClick: () => restorePhotos(ids) },
+      "-",
+      s.view !== "loupe" && { label: "Ansehen (Vollbild)", icon: <Maximize />, hint: "E", onClick: () => openLoupe(a.id) },
+      many && ids.length <= 4 && { label: "Vergleichen", icon: <Columns2 />, hint: "C", onClick: () => openCompare(ids) },
+      s.view === "grid" &&
+        !many && {
+          label: "Alle auswählen",
+          icon: <CheckSquare />,
+          hint: "⌘A",
+          onClick: () => setState((st) => ({ selection: visibleAssets(st).map((x) => x.id) })),
+        },
+      !many && openInImmich(a.id),
+    ];
   return [
     { heading: many ? `${ids.length} Fotos` : a.name },
     {
@@ -114,21 +130,25 @@ export function photoEntries(id: string): MenuEntry[] {
       icon: <Send />,
       onClick: () => openFinalize(ids),
     },
-    !many && {
-      label: "In Immich öffnen",
-      icon: <ExternalLink />,
-      onClick: async () => {
-        // open the window right away (pop-up blockers), then point it at Immich
-        const w = window.open("", "_blank");
-        try {
-          const info = await api<AssetInfo>(`/api/assets/${a.id}/info`);
-          if (info.immichLink && w) w.location.href = info.immichLink;
-          else w?.close();
-        } catch (e) {
-          w?.close();
-          toast((e as Error).message, "error");
-        }
-      },
-    },
+    !many && openInImmich(a.id),
   ];
+}
+
+function openInImmich(id: string): MenuEntry {
+  return {
+    label: "In Immich öffnen",
+    icon: <ExternalLink />,
+    onClick: async () => {
+      // open the window right away (pop-up blockers), then point it at Immich
+      const w = window.open("", "_blank");
+      try {
+        const info = await api<AssetInfo>(`/api/assets/${id}/info`);
+        if (info.immichLink && w) w.location.href = info.immichLink;
+        else w?.close();
+      } catch (e) {
+        w?.close();
+        toast((e as Error).message, "error");
+      }
+    },
+  };
 }

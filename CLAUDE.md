@@ -85,6 +85,9 @@
   in den schärfsten Kacheln, 1024 px), gespeichert in `asset_marks.sharp`. Serien = gleiche Kamera, ≤ 3 s Abstand, getrennt
   bei anderem Bildinhalt (16×16-Signatur + Farbigkeit in `asset_marks.sig`, `sigDistance` > 0,3; s/w ≠ Farbe);
   „unscharf?“ relativ zum Schärfsten der Serie (< 60 %), sonst absolut (`BLUR_ABS`). Abgelehnte → Immich-Papierkorb.
+- Papierkorb: Katalog-Eintrag „Papierkorb“ (Scope `trash`, Suche mit `withDeleted` + `trashedAfter`, ohne `visibility`).
+  Nur Ansehen + Wiederherstellen (`POST /api/assets/restore` → Immich `/trash/restore/assets`, setzt `finalized.trashed`
+  zurück); kein endgültiges Löschen in Immerse. Frist aus Immich `/server/config` `trashDays`. Antippen öffnet hier die Lupe.
 - Finalisieren: `openFinalize(ids)` öffnet den Dialog von überall (`FinalizeHost` in `App.tsx`), auch über das Foto-Kontextmenü.
   Seitenleiste: Abschnitte „Einstellungen übertragen“ (`TransferSection`) und „Finalisieren“ (`FinalizeSection`); auf
   iPad/iPhone heißt der Tab „Finalisieren“ (früher „Mehr“). Auswahl mit ⌘/Strg/Umschalt auch im Touch-Layout (iPad-Tastatur).
