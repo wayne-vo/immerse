@@ -3,6 +3,7 @@ import { Check, Flag, FlagOff, Star } from "lucide-react";
 import { thumbUrl, type LibAsset } from "../lib/api";
 import { isBlurry, type SeriesInfo } from "../lib/filters";
 import { FocusBadges } from "./Cull";
+import { useLongPress } from "./ContextMenu";
 import { cn } from "./ui";
 
 export function extLabel(name: string) {
@@ -41,12 +42,18 @@ export const Thumb = memo(function Thumb({
     window.addEventListener("immerse:thumb", h);
     return () => window.removeEventListener("immerse:thumb", h);
   }, [a.id]);
+  const press = useLongPress(a.id);
   const marks = a.flag !== 0 || !!a.rating || !!series || isBlurry(a, series);
   return (
     <button
       type="button"
-      onClick={onClick}
+      onClick={(e) => !press.consumed() && onClick(e)}
       onDoubleClick={onDoubleClick}
+      onPointerDown={press.onPointerDown}
+      onPointerMove={press.onPointerMove}
+      onPointerUp={press.onPointerUp}
+      onPointerCancel={press.onPointerCancel}
+      onContextMenu={press.onContextMenu}
       style={{ width: size, height: size }}
       className={cn(
         "group relative flex shrink-0 items-center justify-center overflow-hidden border transition",
@@ -94,7 +101,7 @@ export const Thumb = memo(function Thumb({
               ))}
             </span>
           )}
-          <FocusBadges a={a} series={series} className="min-w-0 overflow-hidden" />
+          <FocusBadges a={a} series={series} className="min-w-0 overflow-hidden" clickable />
           <span className="flex-1" />
           {a.flag === 1 && (
             <span className="rounded bg-white/90 p-0.5 text-black" title="Markiert">

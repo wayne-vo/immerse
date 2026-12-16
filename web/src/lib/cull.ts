@@ -14,6 +14,36 @@ export function cullTargets(): string[] {
   return targets();
 }
 
+// ---- Undo -----------------------------------------------------------------------------------
+
+type UndoStep = { label: string; field: "flag" | "rating"; old: Map<string, number> };
+const undoStack: UndoStep[] = [];
+
+function remember(label: string, field: "flag" | "rating", ids: string[]) {
+  const set = new Set(ids);
+  const old = new Map(getState().assets.filter((a) => set.has(a.id)).map((a) => [a.id, field === "flag" ? a.flag : (a.rating ?? 0)]));
+  undoStack.push({ label, field, old });
+  if (undoStack.length > 50) undoStack.shift();
+}
+
+/** Takes back the last rating or flag change (also a whole "Serien vorsortieren"). */
+export async function undo() {
+  const step = undoStack.pop();
+  if (!step) return toast("Nichts rückgängig zu machen");
+  const byValue = new Map<number, string[]>();
+  for (const [id, v] of step.old) byValue.set(v, [...(byValue.get(v) ?? []), id]);
+  for (const [v, ids] of byValue) patch(ids, step.field === "flag" ? { flag: v } : { rating: v });
+  try {
+    for (const [v, ids] of byValue)
+      await api(step.field === "flag" ? "/api/assets/flag" : "/api/assets/rating", { method: "PUT", json: step.field === "flag" ? { ids, flag: v } : { ids, rating: v } });
+    toast(`Rückgängig: ${step.label}`);
+  } catch (err) {
+    toast(`Rückgängig fehlgeschlagen: ${(err as Error).message}`, "error");
+  }
+}
+
+export const undoAction = { label: "Rückgängig", run: () => void undo() };
+
 function patch(ids: string[], p: Partial<LibAsset>) {
   const set = new Set(ids);
   setState((s) => ({ assets: s.assets.map((a) => (set.has(a.id) ? { ...a, ...p } : a)) }));
@@ -40,7 +70,9 @@ export async function setRating(ids: string[], rating: number, e?: { shiftKey?: 
   if (!ids.length) return;
   const before = visibleAssets(getState());
   const old = new Map(getState().assets.map((a) => [a.id, a.rating]));
+  remember(rating ? `${rating} Sterne` : "Sterne entfernt", "rating", ids);
   patch(ids, { rating });
+  if (ids.length > 1) toast(rating ? `${ids.length} Fotos: ${"★".repeat(rating)}` : `${ids.length} Fotos: Sterne entfernt`, "info", undoAction);
   follow(before, ids.length === 1 && wantsAdvance(e));
   try {
     await api("/api/assets/rating", { method: "PUT", json: { ids, rating } });
@@ -54,7 +86,10 @@ export async function setFlag(ids: string[], flag: number, e?: { shiftKey?: bool
   if (!ids.length) return;
   const before = visibleAssets(getState());
   const old = new Map(getState().assets.map((a) => [a.id, a.flag]));
+  const label = flag === 1 ? "Markiert" : flag === -1 ? "Abgelehnt" : "Markierung aufgehoben";
+  remember(label, "flag", ids);
   patch(ids, { flag });
+  if (ids.length > 1) toast(`${ids.length} Fotos: ${label}`, "info", undoAction);
   follow(before, ids.length === 1 && wantsAdvance(e));
   try {
     await api("/api/assets/flag", { method: "PUT", json: { ids, flag } });
@@ -65,7 +100,8 @@ export async function setFlag(ids: string[], flag: number, e?: { shiftKey?: bool
 }
 
 /** Sets flags per photo in one go (series: keep the sharpest, reject the rest). */
-async function setFlags(byFlag: Map<number, string[]>) {
+async function setFlags(byFlag: Map<number, string[]>, label: string) {
+  remember(label, "flag", [...byFlag.values()].flat());
   for (const [flag, ids] of byFlag) if (ids.length) patch(ids, { flag });
   try {
     for (const [flag, ids] of byFlag) if (ids.length) await api("/api/assets/flag", { method: "PUT", json: { ids, flag } });
@@ -100,6 +136,7 @@ export async function sortSeries(ids?: string[]) {
       [1, pick],
       [-1, reject],
     ]),
+    "Serien vorsortiert",
   );
   return { series: seen.size, rejected: reject.length };
 }
@@ -130,5 +167,24 @@ export function openCompare(ids: string[]) {
   const list = ids.slice(0, 4);
   if (list.length < 2) return;
   const s = getState();
-  setState({ view: "compare", compareIds: list, current: list.includes(s.current ?? "") ? s.current : list[0] });
+  setState({ module: "library", back: s.view === "series" ? "series" : "grid", view: "compare", compareIds: list, current: list.includes(s.current ?? "") ? s.current : list[0] });
+}
+
+/** Shows a whole series: side by side up to 9 photos, longer series in the loupe (with its series strip). */
+export function openSeries(ids: string[], at?: string) {
+  const back = getState().view === "series" ? "series" : "grid";
+  if (ids.length <= 9) {
+    setState({ module: "library", back, view: "compare", compareIds: ids, current: at && ids.includes(at) ? at : ids[0] });
+    return;
+  }
+  const id = at ?? ids[0];
+  setState({ module: "library", back, view: "loupe", current: id, selection: [id], anchor: id });
+}
+
+/** Opens the loupe on a photo (from the grid, the series overview or the context menu). */
+export function openLoupe(id?: string | null) {
+  const s = getState();
+  const cur = id ?? s.current ?? visibleAssets(s)[0]?.id ?? null;
+  if (!cur) return;
+  setState({ module: "library", back: s.view === "series" ? "series" : "grid", view: "loupe", current: cur, selection: [cur], anchor: cur });
 }

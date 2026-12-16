@@ -42,6 +42,7 @@ import { loadSource, type Source } from "../lib/engine/source";
 import { getState, selectClick, setState, targets, useApp, visibleAssets } from "../lib/store";
 import { BulkSection, PresetList, presetGroups } from "../components/QuickPanel";
 import { Thumb } from "../components/Thumb";
+import { setFlag, undoAction } from "../lib/cull";
 import { Button, cn, IconButton, Section, Slider, toast } from "../components/ui";
 import { Histogram, type Hist } from "../components/develop/Histogram";
 import { BasicPanel, ColorBody, CurvePanel, DetailPanel, EffectsBody, EffectsPanel, HslPanel, LensPanel, LightBody } from "../components/develop/Panels";
@@ -977,6 +978,11 @@ export function Develop() {
         return;
       }
       if (zvRef.current.s <= 1.01 && Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5) go(dx < 0 ? 1 : -1);
+      // swipe up = pick, down = reject (like the loupe in the library)
+      else if (zvRef.current.s <= 1.01 && id && Math.abs(dy) > 60 && Math.abs(dy) > Math.abs(dx) * 1.5) {
+        void setFlag([id], dy < 0 ? 1 : -1);
+        toast(dy < 0 ? "Markiert" : "Abgelehnt", "info", undoAction);
+      }
     },
     onPointerCancel: () => {
       panDrag.current = null;

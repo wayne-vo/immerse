@@ -10,6 +10,7 @@ import { immichJson, ImmichError } from "./immich.js";
 export interface Marks {
   flag: number;
   sharp: number | null;
+  sig: string | null;
 }
 
 /** Flags and focus scores of the given assets (only rows that exist). */
@@ -18,9 +19,9 @@ export function marksMap(ids: string[]) {
   for (let i = 0; i < ids.length; i += 500) {
     const part = ids.slice(i, i + 500);
     const rows = db
-      .prepare(`SELECT asset_id, flag, sharp FROM asset_marks WHERE user_id = ? AND asset_id IN (${part.map(() => "?").join(",")})`)
-      .all(uid(), ...part) as { asset_id: string; flag: number; sharp: number | null }[];
-    for (const r of rows) m.set(r.asset_id, { flag: r.flag, sharp: r.sharp });
+      .prepare(`SELECT asset_id, flag, sharp, sig FROM asset_marks WHERE user_id = ? AND asset_id IN (${part.map(() => "?").join(",")})`)
+      .all(uid(), ...part) as { asset_id: string; flag: number; sharp: number | null; sig: string | null }[];
+    for (const r of rows) m.set(r.asset_id, { flag: r.flag, sharp: r.sharp, sig: r.sig });
   }
   return m;
 }
@@ -71,19 +72,23 @@ export function cullRoutes(app: Hono) {
     return c.json({ ok: true });
   });
 
-  /** Focus scores measured in the browser: { scores: { [assetId]: number } }. */
+  /** Focus scores and picture signatures measured in the browser: { scores: { [id]: number }, sigs: { [id]: string } }. */
   app.put("/api/assets/sharpness", async (c) => {
-    const { scores } = (await c.req.json()) as { scores?: Record<string, unknown> };
+    const { scores, sigs } = (await c.req.json()) as { scores?: Record<string, unknown>; sigs?: Record<string, unknown> };
     const stmt = db.prepare(
-      `INSERT INTO asset_marks (user_id, asset_id, sharp, updated_at) VALUES (?, ?, ?, ?)
-       ON CONFLICT(user_id, asset_id) DO UPDATE SET sharp = excluded.sharp`,
+      `INSERT INTO asset_marks (user_id, asset_id, sharp, sig, updated_at) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(user_id, asset_id) DO UPDATE SET sharp = excluded.sharp, sig = COALESCE(excluded.sig, asset_marks.sig)`,
     );
+    const sigOf = (id: string) => {
+      const v = sigs?.[id];
+      return typeof v === "string" && /^[A-Za-z0-9+/=]{1,600}$/.test(v) ? v : null;
+    };
     const entries = Object.entries(scores ?? {})
       .filter(([id, v]) => /^[0-9a-f-]{36}$/i.test(id) && typeof v === "number" && Number.isFinite(v))
       .slice(0, 2000);
     db.exec("BEGIN");
     try {
-      for (const [id, v] of entries) stmt.run(uid(), id, Math.round((v as number) * 1000) / 1000, Date.now());
+      for (const [id, v] of entries) stmt.run(uid(), id, Math.round((v as number) * 1000) / 1000, sigOf(id), Date.now());
       db.exec("COMMIT");
     } catch (e) {
       db.exec("ROLLBACK");

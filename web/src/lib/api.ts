@@ -48,6 +48,8 @@ export interface LibAsset {
   flag: number;
   /** Focus score (see lib/sharpness.ts), null = not measured yet. */
   sharp: number | null;
+  /** 16×16 gray picture signature (base64), null = not measured yet. */
+  sig: string | null;
   camera: string | null;
 }
 
