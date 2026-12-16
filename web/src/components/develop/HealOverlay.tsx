@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { apply, invert, type Affine } from "../../lib/engine/geo";
+import type { Mapper } from "../../lib/engine/lens";
 import type { Spot } from "../../lib/engine/recipe";
 
 /**
@@ -15,7 +15,7 @@ import type { Spot } from "../../lib/engine/recipe";
 export function HealOverlay({
   spots,
   selected,
-  matrix,
+  map,
   srcW,
   srcH,
   outW,
@@ -32,8 +32,8 @@ export function HealOverlay({
 }: {
   spots: Spot[];
   selected: number;
-  /** output normalised → source normalised */
-  matrix: Affine;
+  /** output normalised ↔ source normalised (crop, rotation, lens distortion) */
+  map: Mapper;
   srcW: number;
   srcH: number;
   /** output width in source pixels */
@@ -62,7 +62,6 @@ export function HealOverlay({
   useLayoutEffect(() => remeasure((n) => n + 1), [zoom, pan.x, pan.y, layer, srcW, srcH]);
   const drag = useRef<{ i: number; which: "src" | "dst"; moved: boolean; wasSel: boolean } | null>(null);
   const pending = useRef<{ id: number; cx: number; cy: number; t: number; u: number; v: number } | null>(null);
-  const inv = invert(matrix);
   const box = () => ref.current!.getBoundingClientRect();
   const long = Math.max(srcW, srcH);
   const el = ref.current;
@@ -70,12 +69,12 @@ export function HealOverlay({
 
   const toSource = (e: React.PointerEvent) => {
     const b = box();
-    return apply(matrix, (e.clientX - b.left) / b.width, (e.clientY - b.top) / b.height);
+    return map.toSrc((e.clientX - b.left) / b.width, (e.clientY - b.top) / b.height);
   };
   /** pointer position in client pixels */
   const local = (e: React.PointerEvent) => ({ x: e.clientX, y: e.clientY });
   const toScreen = (x: number, y: number) => {
-    const [u, v] = apply(inv, x, y);
+    const [u, v] = map.toOut(x, y);
     return { u: u * 100, v: v * 100 };
   };
   // screen geometry: overlay box and drawing layer as they are on screen now
@@ -86,7 +85,7 @@ export function HealOverlay({
   const k = bb ? bb.width / W : 1;
   /** source normalised → layer pixels */
   const onLayer = (x: number, y: number) => {
-    const [u, v] = apply(inv, x, y);
+    const [u, v] = map.toOut(x, y);
     return { x: ox + u * (bb?.width ?? 0), y: oy + v * (bb?.height ?? 0) };
   };
   const pxPerSrc = W / outW;

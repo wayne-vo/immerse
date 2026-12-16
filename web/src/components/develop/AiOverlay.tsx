@@ -1,5 +1,6 @@
-import { useRef, useState } from "react";
-import { apply, invert, type Affine } from "../../lib/engine/geo";
+import { useEffect, useRef, useState } from "react";
+import { invert, type Affine } from "../../lib/engine/geo";
+import type { Mapper } from "../../lib/engine/lens";
 
 export interface AiStroke {
   /** radius in source pixels */
@@ -10,11 +11,12 @@ export interface AiStroke {
 
 /**
  * Marks what the AI should remove: tap an object (SAM selects it) or paint over it.
- * Everything is drawn in source pixels through one SVG transform, so it follows crop/rotation and zoom.
+ * Without lens distortion everything is drawn in source pixels through one SVG transform, so it follows
+ * crop/rotation and zoom; with distortion every point is mapped and the selection mask is warped.
  * On touch a tap counts when the finger lifts (a pinch cancels it), painting starts once the finger moves.
  */
 export function AiOverlay({
-  matrix,
+  map,
   srcW,
   srcH,
   outW,
@@ -28,8 +30,8 @@ export function AiOverlay({
   onStroke,
   onTap,
 }: {
-  /** output normalised → source normalised */
-  matrix: Affine;
+  /** output normalised ↔ source normalised (crop, rotation, lens distortion) */
+  map: Mapper;
   srcW: number;
   srcH: number;
   /** output width in source pixels */
@@ -57,13 +59,26 @@ export function AiOverlay({
   const pxPerSrc = W / outW;
 
   // source pixels → overlay pixels: (x/srcW, y/srcH) through inv, then × (W, H)
-  const inv = invert(matrix);
-  const t: Affine = [(inv[0] * W) / srcW, (inv[1] * W) / srcH, inv[2] * W, (inv[3] * H) / srcW, (inv[4] * H) / srcH, inv[5] * H];
-  const svgT = `matrix(${t[0]} ${t[3]} ${t[1]} ${t[4]} ${t[2]} ${t[5]})`;
+  const m = map.affine;
+  let svgT = "";
+  if (m) {
+    const [a, b, c, d, e, f] = invert(m);
+    const t: Affine = [(a * W) / srcW, (b * W) / srcH, c * W, (d * H) / srcW, (e * H) / srcH, f * H];
+    svgT = `matrix(${t[0]} ${t[3]} ${t[1]} ${t[4]} ${t[2]} ${t[5]})`;
+  }
+  /** source pixels → drawing units (source pixels with the SVG transform, else overlay pixels) */
+  const P = (x: number, y: number): [number, number] => {
+    if (m) return [x, y];
+    const [u, v] = map.toOut(x / srcW, y / srcH);
+    return [u * W, v * H];
+  };
+  /** source pixel lengths → drawing units */
+  const L = m ? 1 : pxPerSrc;
+  const warped = useWarpedMask(m ? null : maskUrl, map, srcW, srcH, W, H);
 
   const toSource = (e: React.PointerEvent): [number, number] => {
     const b = ref.current!.getBoundingClientRect();
-    const [u, v] = apply(matrix, (e.clientX - b.left) / b.width, (e.clientY - b.top) / b.height);
+    const [u, v] = map.toSrc((e.clientX - b.left) / b.width, (e.clientY - b.top) / b.height);
     return [u * srcW, v * srcH];
   };
   const local = (e: React.PointerEvent) => {
@@ -130,30 +145,89 @@ export function AiOverlay({
             <feComposite in2="SourceAlpha" operator="in" />
           </filter>
         </defs>
-        <g transform={svgT}>
-          {maskUrl && <image href={maskUrl} x={0} y={0} width={srcW} height={srcH} preserveAspectRatio="none" filter="url(#ai-sel)" />}
+        <g transform={svgT || undefined}>
+          {maskUrl && m && <image href={maskUrl} x={0} y={0} width={srcW} height={srcH} preserveAspectRatio="none" filter="url(#ai-sel)" />}
+          {warped && <image href={warped} x={0} y={0} width={W} height={H} preserveAspectRatio="none" filter="url(#ai-sel)" />}
           {[...strokes, ...(live ? [live] : [])].map((s, i) =>
             s.pts.length === 1 ? (
-              <circle key={i} cx={s.pts[0][0]} cy={s.pts[0][1]} r={s.r} fill="#ff3b30" fillOpacity={0.5} />
+              <circle key={i} cx={P(...s.pts[0])[0]} cy={P(...s.pts[0])[1]} r={s.r * L} fill="#ff3b30" fillOpacity={0.5} />
             ) : (
               <polyline
                 key={i}
-                points={s.pts.map((p) => p.join(",")).join(" ")}
+                points={s.pts.map((p) => P(p[0], p[1]).join(",")).join(" ")}
                 fill="none"
                 stroke="#ff3b30"
                 strokeOpacity={0.5}
-                strokeWidth={s.r * 2}
+                strokeWidth={s.r * 2 * L}
                 strokeLinecap="round"
                 strokeLinejoin="round"
               />
             ),
           )}
-          {clicks.map(([x, y, l], i) => (
-            <circle key={`c${i}`} cx={x * srcW} cy={y * srcH} r={6 * sw} fill={l ? "#ffffff" : "#ff3b30"} stroke="black" strokeWidth={sw} />
-          ))}
+          {clicks.map(([x, y, l], i) => {
+            const [cx, cy] = P(x * srcW, y * srcH);
+            return <circle key={`c${i}`} cx={cx} cy={cy} r={6 * sw * L} fill={l ? "#ffffff" : "#ff3b30"} stroke="black" strokeWidth={sw * L} />;
+          })}
         </g>
         {hover && mode === "brush" && <circle cx={hover.x} cy={hover.y} r={R * pxPerSrc} fill="rgba(255,59,48,0.15)" stroke="white" strokeWidth={1.2 / zoom} />}
       </svg>
     </div>
   );
+}
+
+/**
+ * The SAM selection (an image at source size) warped into overlay pixels through the mapper, for
+ * photos with lens distortion where one SVG transform is not enough.
+ */
+function useWarpedMask(url: string | null, map: Mapper, srcW: number, srcH: number, W: number, H: number) {
+  const [out, setOut] = useState<string | null>(null);
+  const mapRef = useRef(map);
+  mapRef.current = map;
+  const w = Math.round(W);
+  const h = Math.round(H);
+  useEffect(() => {
+    setOut(null);
+    if (!url || w < 2 || h < 2) return;
+    let dead = false;
+    const img = new Image();
+    img.onload = () => {
+      if (dead) return;
+      // read the mask at a moderate size, then look up every overlay pixel in it
+      const s = Math.min(1, 1600 / Math.max(srcW, srcH));
+      const mw = Math.max(1, Math.round(srcW * s));
+      const mh = Math.max(1, Math.round(srcH * s));
+      const c1 = document.createElement("canvas");
+      c1.width = mw;
+      c1.height = mh;
+      const x1 = c1.getContext("2d")!;
+      x1.drawImage(img, 0, 0, mw, mh);
+      const a = x1.getImageData(0, 0, mw, mh).data;
+      const c2 = document.createElement("canvas");
+      c2.width = w;
+      c2.height = h;
+      const x2 = c2.getContext("2d")!;
+      const o = x2.createImageData(w, h);
+      const mp = mapRef.current;
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const [sx, sy] = mp.toSrc((x + 0.5) / w, (y + 0.5) / h);
+          const px = Math.floor(sx * mw);
+          const py = Math.floor(sy * mh);
+          if (px < 0 || py < 0 || px >= mw || py >= mh) continue;
+          const al = a[(py * mw + px) * 4 + 3];
+          if (!al) continue;
+          const i = (y * w + x) * 4;
+          o.data[i] = o.data[i + 1] = o.data[i + 2] = 255;
+          o.data[i + 3] = al;
+        }
+      }
+      x2.putImageData(o, 0, 0);
+      setOut(c2.toDataURL());
+    };
+    img.src = url;
+    return () => {
+      dead = true;
+    };
+  }, [url, srcW, srcH, w, h]);
+  return out;
 }

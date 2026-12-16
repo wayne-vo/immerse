@@ -3,7 +3,7 @@
  * The server then copies the metadata, uploads to Immich and moves the original to the Immich trash.
  */
 import { loadPatches } from "./ai";
-import { api, type Job } from "./api";
+import { api, lensFor, type Job } from "./api";
 import { applySpots } from "./engine/heal";
 import { full, type Recipe } from "./engine/recipe";
 import { Renderer } from "./engine/renderer";
@@ -24,6 +24,7 @@ export async function renderJpeg(id: string, recipe: Recipe | null, quality: num
   const ren = new Renderer(canvas);
   try {
     ren.setSource(src, data);
+    if (r.lens.profile) ren.setLens((await lensFor(id, r.lens.name)).profile);
     const { w, h } = ren.outputSize(r);
     ren.render(r, { width: w, height: h, fullLong: Math.max(src.w, src.h) });
     onStep?.("Speichere JPEG");

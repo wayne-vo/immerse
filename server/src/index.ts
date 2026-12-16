@@ -13,9 +13,10 @@ import { cacheUsage, developed, type DevelopSize } from "./develop.js";
 import { enqueue, listJobs } from "./finalize.js";
 import { aiRoutes } from "./ai.js";
 import { externalRoutes } from "./external.js";
+import { lensRoutes } from "./lens.js";
 import { libraryRoutes } from "./library.js";
 import { cullRoutes, marksMap, type Marks } from "./cull.js";
-import { cleanUrl, immichFetch, immichJson, ImmichError, resolveBase, isRawName, isWebImage, type ImmichAlbum, type ImmichAsset } from "./immich.js";
+import { cameraName, cleanUrl, immichFetch, immichJson, ImmichError, resolveBase, isRawName, isWebImage, type ImmichAlbum, type ImmichAsset } from "./immich.js";
 
 const app = new Hono();
 
@@ -33,6 +34,7 @@ app.use("/api/*", requireAuth);
 authRoutes(app);
 libraryRoutes(app);
 aiRoutes(app);
+lensRoutes(app);
 externalRoutes(app);
 cullRoutes(app);
 app.use("/api/recipes*", compress());
@@ -197,7 +199,7 @@ app.get("/api/assets/:id/info", async (c) => {
   const s = getSettings(uid());
   return c.json({
     ...toLib(a, metaFor([a.id])),
-    camera: [e.make, e.model].filter(Boolean).join(" ") || null,
+    camera: cameraName(e.make, e.model),
     lens: e.lensModel ?? null,
     fNumber: e.fNumber ?? null,
     exposureTime: e.exposureTime ?? null,
@@ -252,7 +254,7 @@ app.get("/api/assets/:id/source", async (c) => {
 
 // ---- Recipes --------------------------------------------------------------------------
 
-const GROUPS = ["wb", "basic", "curve", "hsl", "detail", "effects", "geo", "spots"] as const;
+const GROUPS = ["wb", "basic", "curve", "hsl", "detail", "lens", "effects", "geo", "spots"] as const;
 
 function readRecipe(id: string): Record<string, unknown> | null {
   const row = db.prepare("SELECT recipe FROM recipes WHERE user_id = ? AND asset_id = ?").get(uid(), id) as { recipe: string } | undefined;
