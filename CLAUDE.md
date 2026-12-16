@@ -6,7 +6,9 @@
 - Drei Layouts über `useLayout()` (`web/src/lib/layout.ts`): desktop, tablet (Touch/iPad, Werkzeugleiste rechts wie
   Lightroom fürs iPad) und phone (Schublade + untere Werkzeugleiste). Touch-Größen per Tailwind-Variante `touch:`
   (pointer: coarse); Änderungen an Reglern/Panels in allen drei Layouts prüfen (Playwright „iPad Pro 11 landscape“,
-  „iPhone 15 Pro“).
+  „iPhone 15 Pro“). Telefon im Entwickeln wie Lightroom Mobile: feste untere Leiste (Bearbeiten, Presets, Freistellen,
+  Reparieren, Verlauf, Mehr); „Bearbeiten“ zeigt darüber eine Kategorie-Zeile (Auto, Licht, Farbe, Effekte, Details,
+  Optik) und die Regler nur einer Kategorie (`phoneCat`, aktive nochmal antippen = einklappen).
 - Zoom im Entwickeln: CSS-Transform (`zv` = Faktor zu „Einpassen“ + Verschiebung) auf der Fotobox, Canvas rendert in
   Zweierpotenzen mit (`renderZ`, max. Quellauflösung). Overlays darin rechnen über `getBoundingClientRect` zurück und
   teilen Strichstärken durch den Zoom. Die Fotobox hat `will-change: transform` und wird daher als Bitmap skaliert:
