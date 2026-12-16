@@ -14,6 +14,7 @@ import { enqueue, listJobs } from "./finalize.js";
 import { aiRoutes } from "./ai.js";
 import { externalRoutes } from "./external.js";
 import { libraryRoutes } from "./library.js";
+import { cullRoutes, marksMap, type Marks } from "./cull.js";
 import { cleanUrl, immichFetch, immichJson, ImmichError, resolveBase, isRawName, isWebImage, type ImmichAlbum, type ImmichAsset } from "./immich.js";
 
 const app = new Hono();
@@ -33,6 +34,7 @@ authRoutes(app);
 libraryRoutes(app);
 aiRoutes(app);
 externalRoutes(app);
+cullRoutes(app);
 app.use("/api/recipes*", compress());
 app.use("/api/assets/search", compress());
 
@@ -113,9 +115,18 @@ interface LibAsset {
   thumbhash: string | null;
   edited: number | null;
   rating: number | null;
+  /** 1 = picked, -1 = rejected, 0 = none (Immerse only). */
+  flag: number;
+  /** Focus score measured by the browser, null = not measured yet. */
+  sharp: number | null;
+  camera: string | null;
 }
 
-function toLib(a: ImmichAsset, edited: Map<string, number>): LibAsset {
+type Meta = { edited: Map<string, number>; marks: Map<string, Marks> };
+
+function toLib(a: ImmichAsset, meta: Meta): LibAsset {
+  const m = meta.marks.get(a.id);
+  const e = a.exifInfo;
   return {
     id: a.id,
     name: a.originalFileName,
@@ -125,10 +136,15 @@ function toLib(a: ImmichAsset, edited: Map<string, number>): LibAsset {
     width: a.width ?? a.exifInfo?.exifImageWidth ?? null,
     height: a.height ?? a.exifInfo?.exifImageHeight ?? null,
     thumbhash: a.thumbhash ?? null,
-    edited: edited.get(a.id) ?? null,
-    rating: a.exifInfo?.rating ?? null,
+    edited: meta.edited.get(a.id) ?? null,
+    rating: e?.rating ?? null,
+    flag: m?.flag ?? 0,
+    sharp: m?.sharp ?? null,
+    camera: [e?.make, e?.model].filter(Boolean).join(" ") || null,
   };
 }
+
+const metaFor = (ids: string[]): Meta => ({ edited: editedMap(ids), marks: marksMap(ids) });
 
 function editedMap(ids: string[]) {
   const m = new Map<string, number>();
@@ -152,8 +168,8 @@ app.post("/api/assets/search", async (c) => {
     const assets = (await Promise.all(ids.map((id) => immichJson<ImmichAsset>(`/assets/${id}`).catch(() => null)))).filter(
       (a): a is ImmichAsset => !!a && !a.isTrashed,
     );
-    const ed = editedMap(ids);
-    return c.json({ items: assets.map((a) => toLib(a, ed)), nextPage: null, total: assets.length });
+    const meta = metaFor(ids);
+    return c.json({ items: assets.map((a) => toLib(a, meta)), nextPage: null, total: assets.length });
   }
   const body: Record<string, unknown> = { page: q.page ?? 1, size: 500, type: "IMAGE", withExif: true, order: "desc", visibility: "timeline" };
   if (q.albumId) {
@@ -171,8 +187,8 @@ app.post("/api/assets/search", async (c) => {
     json: body,
   });
   const items = res.assets.items.filter((a) => a.type === "IMAGE");
-  const ed = editedMap(items.map((a) => a.id));
-  return c.json({ items: items.map((a) => toLib(a, ed)), nextPage: res.assets.nextPage ? Number(res.assets.nextPage) : null, total: res.assets.total });
+  const meta = metaFor(items.map((a) => a.id));
+  return c.json({ items: items.map((a) => toLib(a, meta)), nextPage: res.assets.nextPage ? Number(res.assets.nextPage) : null, total: res.assets.total });
 });
 
 app.get("/api/assets/:id/info", async (c) => {
@@ -180,7 +196,7 @@ app.get("/api/assets/:id/info", async (c) => {
   const e = a.exifInfo ?? {};
   const s = getSettings(uid());
   return c.json({
-    ...toLib(a, editedMap([a.id])),
+    ...toLib(a, metaFor([a.id])),
     camera: [e.make, e.model].filter(Boolean).join(" ") || null,
     lens: e.lensModel ?? null,
     fNumber: e.fNumber ?? null,

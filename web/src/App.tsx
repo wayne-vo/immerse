@@ -11,6 +11,7 @@ import { useLayout } from "./lib/layout";
 import { Library } from "./pages/Library";
 import { Develop } from "./pages/Develop";
 import { Login, Logo } from "./pages/Login";
+import { CullView, useCullKeys } from "./components/Cull";
 
 export function App() {
   const qc = useQueryClient();
@@ -49,6 +50,7 @@ function Shell() {
   const layout = useLayout();
   const status = useQuery({ queryKey: ["status"], queryFn: () => api<Status>("/api/status") });
   useScopeAssets();
+  useCullKeys();
   useEffect(() => {
     if (status.data && !status.data.configured) setState({ settingsOpen: true });
   }, [status.data]);
@@ -58,8 +60,8 @@ function Shell() {
     const h = (e: KeyboardEvent) => {
       if ((e.target as HTMLElement)?.closest("input, textarea, [contenteditable]")) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
-      if (e.key === "g") setState({ module: "library" });
-      if (e.key === "d") setState((s) => (s.current ? { module: "develop" } : {}));
+      if (e.key === "g") setState({ module: "library", view: "grid" });
+      if (e.key === "d") setState((s) => (s.current ? { module: "develop", view: "grid" } : {}));
     };
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
@@ -131,6 +133,7 @@ function Shell() {
         </header>
       )}
       <main className="min-h-0 flex-1">{module === "library" ? <Library /> : <Develop key={layout} />}</main>
+      <CullView />
       <SettingsDialog open={settingsOpen} onClose={() => setState({ settingsOpen: false })} />
       <JobsPanel />
       <ImportDialog />
