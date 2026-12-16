@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Aperture,
   ArrowLeft,
@@ -46,6 +46,7 @@ import { autoSource, applySpots } from "../lib/engine/heal";
 import { compact, DEF, full, GROUPS, isEdited, type Full, type Geo, type Spot } from "../lib/engine/recipe";
 import { Renderer } from "../lib/engine/renderer";
 import { loadSource, type Source } from "../lib/engine/source";
+import { PREFETCH_BUDGET, cachedRecipe, cachedSource, clearPrefetch, openSource, prefetchAround, rememberRecipe } from "../lib/engine/prefetch";
 import { getState, selectClick, setState, targets, useApp, visibleAssets } from "../lib/store";
 import { BulkSection, FinalizeSection, PresetList, TransferSection, presetGroups } from "../components/QuickPanel";
 import { Thumb } from "../components/Thumb";
@@ -215,6 +216,7 @@ export function Develop() {
     pending.current = null;
     if (!p) return;
     const rec = compact(p.r);
+    rememberRecipe(p.id, isEdited(rec) ? (rec as Record<string, unknown>) : null);
     try {
       await saveRecipe(p.id, isEdited(rec) ? rec : null, p.name);
       setState((s) => ({ assets: s.assets.map((a) => (a.id === p.id ? { ...a, edited: isEdited(rec) ? Date.now() : null } : a)) }));
@@ -281,22 +283,44 @@ export function Develop() {
     void flush();
     setTool("none");
     setSelSpot(-1);
-    setSrc(null);
     setHiRes({ state: "idle", p: 0, src: null });
-    setHist(null);
     setLoadError(null);
+    const apply = (rec: Record<string, unknown> | null) => {
+      const f = full(rec);
+      setR(f);
+      setHistory([{ label: rec ? "Gespeicherter Stand" : "Import", r: f }]);
+      setHIndex(0);
+      return f;
+    };
+    // preloaded neighbour: show it at once, then check the recipe quietly
+    const ready = cachedSource(id, PREVIEW_EDGE);
+    const known = cachedRecipe(id);
+    if (ready && known !== undefined) {
+      const shown = JSON.stringify(apply(known));
+      setSrc(ready);
+      setLoading(null);
+      void api<{ recipe: Record<string, unknown> | null }>(`/api/recipes/${id}`)
+        .then(({ recipe }) => {
+          if (ctrl.signal.aborted) return;
+          rememberRecipe(id, recipe);
+          // changed elsewhere meanwhile (and not touched here yet): take the stored one
+          if (JSON.stringify(full(recipe)) !== shown && JSON.stringify(rRef.current) === shown) apply(recipe);
+        })
+        .catch(() => {});
+      return () => ctrl.abort();
+    }
+    setSrc(null);
+    setHist(null);
     setLoading({ p: 0, text: "Lade Einstellungen" });
     (async () => {
       try {
         const rec = (await api<{ recipe: Record<string, unknown> | null }>(`/api/recipes/${id}`)).recipe;
         if (ctrl.signal.aborted) return;
-        const f = full(rec);
-        setR(f);
-        setHistory([{ label: rec ? "Gespeicherter Stand" : "Import", r: f }]);
-        setHIndex(0);
+        rememberRecipe(id, rec);
+        apply(rec);
         const a = getState().assets.find((x) => x.id === id);
         setLoading({ p: 0, text: a?.raw ? "Entwickle RAW" : "Lade Bild" });
-        const s = await loadSource(id, "half", PREVIEW_EDGE, ctrl.signal, (p) => setLoading({ p, text: "Übertrage" }));
+        const s = await openSource(id, PREVIEW_EDGE, ctrl.signal, (p) => p > 0 && setLoading({ p, text: "Übertrage" }));
         if (ctrl.signal.aborted) return;
         setSrc(s);
         setLoading(null);
@@ -478,6 +502,33 @@ export function Develop() {
     const n = vis[idx + d];
     if (n) setState({ current: n.id, selection: [n.id], anchor: n.id });
   };
+
+  // preload the neighbours once the open photo is shown, the direction of travel first
+  const qc = useQueryClient();
+  const lastIdx = useRef({ idx: -1, dir: 1 });
+  if (idx >= 0 && idx !== lastIdx.current.idx) {
+    if (lastIdx.current.idx >= 0) lastIdx.current.dir = idx > lastIdx.current.idx ? 1 : -1;
+    lastIdx.current.idx = idx;
+  }
+  const srcId = src?.id;
+  const nd = lastIdx.current.dir;
+  const near = (layout === "phone" ? [nd, -nd] : [nd, -nd, 2 * nd, -2 * nd])
+    .map((k) => (idx >= 0 ? vis[idx + k]?.id : undefined))
+    .filter((x): x is string => !!x)
+    .join(",");
+  useEffect(() => {
+    if (!id || srcId !== id || !near) return;
+    const t = window.setTimeout(() => {
+      const ids = near.split(",");
+      prefetchAround(id, ids, PREVIEW_EDGE, PREFETCH_BUDGET[layout]);
+      for (const n of ids) {
+        void qc.prefetchQuery({ queryKey: ["info", n], queryFn: () => api<AssetInfo>(`/api/assets/${n}/info`) });
+        void qc.prefetchQuery({ queryKey: ["lens", n, ""], queryFn: () => lensFor(n, undefined), staleTime: Infinity });
+      }
+    }, 150);
+    return () => window.clearTimeout(t);
+  }, [id, srcId, near, layout, qc]);
+  useEffect(() => clearPrefetch, []);
 
   const auto = () => {
     if (!hist) return;
@@ -1699,16 +1750,17 @@ function Filmstrip() {
   const first = Math.max(0, Math.floor(vp.left / (size + gap)) - 4);
   const last = Math.min(list.length, Math.ceil((vp.left + vp.w) / (size + gap)) + 4);
   return (
-    <div className="h-[104px] shrink-0 border-t border-line bg-surface/50">
+    <div className="shrink-0 border-t border-line bg-surface/50">
+      {/* the strip has its own height; a classic (non-overlay) scrollbar goes below it, not over the photos */}
       <div
         ref={ref}
-        className="scroll-thin relative h-full overflow-x-auto overflow-y-hidden"
+        className="scroll-thin relative overflow-x-auto overflow-y-hidden"
         onScroll={(e) => setVp((v) => ({ ...v, left: (e.target as HTMLDivElement).scrollLeft }))}
         onWheel={(e) => {
           if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) (e.currentTarget as HTMLDivElement).scrollLeft += e.deltaY;
         }}
       >
-        <div className="relative h-full" style={{ width: list.length * (size + gap) + 16 }}>
+        <div className="relative" style={{ width: list.length * (size + gap) + 16, height: size + 20 }}>
           {list.slice(first, last).map((a, k) => (
             <div key={a.id} className="absolute top-[10px]" style={{ left: 8 + (first + k) * (size + gap) }}>
               <Thumb a={a} size={size} compact selected={sel.has(a.id)} current={a.id === current} onClick={(e) => selectClick(a.id, e)} />
