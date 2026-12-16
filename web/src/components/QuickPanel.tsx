@@ -6,11 +6,12 @@ import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ClipboardCopy, ClipboardPaste, Pencil, Plus, RefreshCcw, Send, Trash2, Wand2 } from "lucide-react";
 import { onMenu } from "./Menu";
-import { api, type LibAsset, type Preset } from "../lib/api";
+import { api, type Preset } from "../lib/api";
 import { applyToMany, copySettings, fetchRecipes, pasteSettings, resetMany } from "../lib/actions";
 import { GROUPS, type Group, type Recipe } from "../lib/engine/recipe";
 import { getState, targets, useApp } from "../lib/store";
-import { FinalizeDialog, GroupDialog } from "./dialogs";
+import { useLayout } from "../lib/layout";
+import { GroupDialog, openFinalize } from "./dialogs";
 import { Button, cn, Input, Modal, Section, toast } from "./ui";
 
 export function usePresets() {
@@ -149,20 +150,29 @@ export function presetGroups(p: Preset): Group[] {
   return g?.length ? g : GROUPS.filter((x) => (p.recipe as Record<string, unknown>)[x] !== undefined);
 }
 
+/** Both bulk sections as the desktop panels show them: transfer settings, then finalize. */
 export function BulkSection({ getCurrentRecipe }: { getCurrentRecipe: () => Promise<Recipe | null> }) {
+  return (
+    <>
+      <TransferSection getCurrentRecipe={getCurrentRecipe} />
+      <FinalizeSection />
+    </>
+  );
+}
+
+/** Copy/paste/sync/reset of develop settings for the selection (Lightroom's "Einstellungen übertragen"). */
+export function TransferSection({ getCurrentRecipe, bare, extra }: { getCurrentRecipe: () => Promise<Recipe | null>; bare?: boolean; extra?: React.ReactNode }) {
   const selection = useApp((s) => s.selection);
   const current = useApp((s) => s.current);
   const clipboard = useApp((s) => s.clipboard);
-  const assets = useApp((s) => s.assets);
   const [copyOpen, setCopyOpen] = useState(false);
   const [syncOpen, setSyncOpen] = useState(false);
-  const [finalOpen, setFinalOpen] = useState(false);
-  const [finalAssets, setFinalAssets] = useState<LibAsset[]>([]);
   const n = selection.length || (current ? 1 : 0);
   const others = selection.filter((id) => id !== current);
 
-  return (
-    <Section title="Einstellungen übertragen" id="bulk">
+  const content = (
+    <>
+      <p className="mb-2.5 text-[12px] leading-snug text-subtle">Bearbeitung eines Fotos auf andere übernehmen. Wirkt auf alle ausgewählten Fotos.</p>
       <div className="grid grid-cols-2 gap-1.5">
         <Button size="sm" icon={<ClipboardCopy className="size-3.5" />} disabled={!current} onClick={() => setCopyOpen(true)} title="⌘⇧C">
           Kopieren…
@@ -194,22 +204,7 @@ export function BulkSection({ getCurrentRecipe }: { getCurrentRecipe: () => Prom
           Zurücksetzen{n > 1 ? ` (${n})` : ""}
         </Button>
       </div>
-      {!selection.length && <p className="mt-2 text-[11px] text-subtle">Mehrere Fotos auswählen mit ⌘/Strg- oder Shift-Klick.</p>}
-
-      <Button
-        variant="primary"
-        size="md"
-        className="mt-3 w-full"
-        icon={<Send className="size-4" />}
-        disabled={!n}
-        onClick={() => {
-          const ids = new Set(targets());
-          setFinalAssets(assets.filter((a) => ids.has(a.id)));
-          setFinalOpen(true);
-        }}
-      >
-        Finalisieren{n > 1 ? ` (${n})` : ""}
-      </Button>
+      {extra}
 
       <GroupDialog
         open={copyOpen}
@@ -236,7 +231,44 @@ export function BulkSection({ getCurrentRecipe }: { getCurrentRecipe: () => Prom
           toast(`Auf ${others.length} Fotos übertragen`, "success");
         }}
       />
-      <FinalizeDialog open={finalOpen} assets={finalAssets} onClose={() => setFinalOpen(false)} />
+    </>
+  );
+  if (bare) return <div className="px-4 py-3">{content}</div>;
+  return (
+    <Section title="Einstellungen übertragen" id="bulk">
+      {content}
+    </Section>
+  );
+}
+
+/** Finalize the selection: explains what happens and opens the confirmation dialog. */
+export function FinalizeSection({ bare }: { bare?: boolean }) {
+  const selection = useApp((s) => s.selection);
+  const current = useApp((s) => s.current);
+  const n = selection.length || (current ? 1 : 0);
+  const touch = useLayout() !== "desktop";
+  const content = (
+    <>
+      <p className="text-[12px] leading-snug text-subtle">
+        Macht aus der Bearbeitung ein fertiges JPEG in voller Auflösung und legt es als neues Foto in Immich ab. Das Original kommt danach in den
+        Immich-Papierkorb (abschaltbar in den Einstellungen).
+      </p>
+      <Button variant="primary" size="md" className="mt-3 w-full" icon={<Send className="size-4" />} disabled={!n} onClick={() => openFinalize(targets())}>
+        {n > 1 ? `${n} Fotos finalisieren` : "Foto finalisieren"}
+      </Button>
+      <p className="mt-2 text-[11px] text-subtle">
+        {touch
+          ? "Mehrere Fotos: in der Bibliothek „Auswählen“ und antippen, mit Tastatur ⌘ bzw. Umschalt gedrückt halten und tippen."
+          : n > 1
+            ? `Gilt für alle ${n} ausgewählten Fotos.`
+            : "Mehrere Fotos auswählen mit ⌘/Strg-Klick (einzeln) oder Umschalt-Klick (Bereich). Auch per Rechtsklick."}
+      </p>
+    </>
+  );
+  if (bare) return <div className="border-b border-line px-4 py-3">{content}</div>;
+  return (
+    <Section title="Finalisieren" id="finalize">
+      {content}
     </Section>
   );
 }

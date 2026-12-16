@@ -353,7 +353,10 @@ function Grid({ onCatalog, onPanel, panelOpen }: { onCatalog?: () => void; onPan
                     current={a.id === current}
                     onClick={(e) => {
                       // Touch: a tap opens the photo (like Lightroom/Photos), in select mode it toggles.
-                      if (touch && selectMode) selectClick(a.id, { metaKey: true, ctrlKey: true, shiftKey: false });
+                      // ⌘/Ctrl/Shift (iPad with keyboard or trackpad) select like on the desktop.
+                      const mod = e.metaKey || e.ctrlKey || e.shiftKey;
+                      if (touch && mod) selectClick(a.id, e);
+                      else if (touch && selectMode) selectClick(a.id, { metaKey: true, ctrlKey: true, shiftKey: false });
                       else if (touch) setState({ current: a.id, selection: [a.id], anchor: a.id, module: "develop" });
                       else selectClick(a.id, e);
                     }}

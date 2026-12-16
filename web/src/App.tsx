@@ -4,7 +4,7 @@ import { ImagePlus, Loader2, Settings as SettingsIcon } from "lucide-react";
 import { api, type AuthState, type Status } from "./lib/api";
 import { setState, useApp } from "./lib/store";
 import { useScopeAssets } from "./lib/assets";
-import { JobsPanel, SettingsDialog } from "./components/dialogs";
+import { FinalizeHost, JobsPanel, SettingsDialog } from "./components/dialogs";
 import { Button, cn, IconButton, Toaster } from "./components/ui";
 import { ImportDialog, openImport } from "./components/ImportDialog";
 import { useLayout } from "./lib/layout";
@@ -136,6 +136,7 @@ function Shell() {
       <CullView />
       <SettingsDialog open={settingsOpen} onClose={() => setState({ settingsOpen: false })} />
       <JobsPanel />
+      <FinalizeHost />
       <ImportDialog />
       <Toaster />
     </div>
