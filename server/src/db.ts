@@ -192,6 +192,9 @@ const migrations: (string | (() => void))[] = [
      updated_at INTEGER NOT NULL,
      PRIMARY KEY (user_id, asset_id)
    );`,
+
+  // v6: small picture signature (16×16 gray, measured with the focus score) to split series by content.
+  `ALTER TABLE asset_marks ADD COLUMN sig TEXT;`,
 ];
 
 const version = (db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version;

@@ -4,7 +4,6 @@ import {
   Calendar,
   ChevronRight,
   Columns2,
-  Crosshair,
   Filter,
   Heart,
   Menu,
@@ -17,6 +16,7 @@ import {
   SlidersHorizontal,
   Star,
   Trash2,
+  Undo2,
 } from "lucide-react";
 import { api, type AssetInfo, type LibAsset } from "../lib/api";
 import { scopeTitle } from "../lib/assets";
@@ -27,7 +27,7 @@ import { Thumb } from "../components/Thumb";
 import { AlbumTree, ScopeItem } from "../components/Albums";
 import { Button, cn, IconButton, Modal, Section, toast, Toggle } from "../components/ui";
 import { FlagButtons, Stars } from "../components/Cull";
-import { openCompare, setFlag, setRating, sortSeries, trashRejected } from "../lib/cull";
+import { openCompare, openLoupe, setFlag, setRating, trashRejected, undo } from "../lib/cull";
 import { DEFAULT_FILTERS, filtersActive, seriesMap, type Filters } from "../lib/filters";
 import { measure, onSharpProgress, sharpProgress } from "../lib/sharpness";
 import { useLayout } from "../lib/layout";
@@ -148,6 +148,7 @@ function Catalog() {
           </div>
         ))}
       </Section>
+      <CullSection />
       <AlbumTree />
     </>
   );
@@ -271,9 +272,15 @@ function Grid({ onCatalog, onPanel, panelOpen }: { onCatalog?: () => void; onPan
             <Columns2 className="size-4" />
           </IconButton>
         )}
-        <IconButton title="Sichten: Vollbild mit Tasten bzw. Wischen (E)" disabled={!list.length} onClick={() => setState((s) => ({ view: "loupe", current: s.current && list.some((a) => a.id === s.current) ? s.current : (list[0]?.id ?? null) }))}>
-          <Maximize className="size-4" />
-        </IconButton>
+        {layout === "phone" ? (
+          <IconButton title="Sichten: Vollbild zum Bewerten (E)" disabled={!list.length} onClick={() => openLoupe()}>
+            <Maximize className="size-4" />
+          </IconButton>
+        ) : (
+          <Button size="sm" icon={<Maximize className="size-3.5" />} disabled={!list.length} onClick={() => openLoupe()} title="Vollbild zum Bewerten: Tasten bzw. Wischen (E)">
+            Sichten
+          </Button>
+        )}
         <IconButton title="Filter" active={filterOpen || filtersActive(filters)} onClick={() => setFilterOpen(!filterOpen)}>
           <Filter className="size-4" />
         </IconButton>
@@ -424,16 +431,6 @@ function FilterBar() {
     // series and focus filters need the focus scores
     if (p.bestOnly || p.blurry) measure(all.map((a) => a.id));
   };
-  const preSort = async () => {
-    const inSeries = [...seriesMap(all).values()].flatMap((x) => x.ids);
-    if (all.some((a) => a.sharp === null && inSeries.includes(a.id))) {
-      measure(inSeries, true);
-      toast("Serien werden noch auf Schärfe geprüft – gleich nochmal tippen");
-      return;
-    }
-    const r = await sortSeries();
-    toast(r.series ? `${r.series} Serien: Schärfstes markiert, ${r.rejected} abgelehnt` : "Keine Serie mit unmarkierten Fotos", "success");
-  };
   return (
     <div className={cn("scroll-thin flex shrink-0 items-center gap-2 border-b border-line px-4 py-2 touch:px-3", layout === "phone" ? "overflow-x-auto" : "flex-wrap")}>
       <select className={selectCls} value={f.flag} onChange={(e) => set({ flag: e.target.value as Filters["flag"] })} title="Markierung">
@@ -496,8 +493,8 @@ function FilterBar() {
         )
       )}
       {series > 0 && (
-        <Button size="sm" variant="ghost" icon={<Crosshair className="size-3.5" />} onClick={() => void preSort()} title="In jeder Serie das schärfste Foto markieren und die übrigen ablehnen (nur unmarkierte Fotos)">
-          Serien vorsortieren
+        <Button size="sm" variant="ghost" icon={<Layers className="size-3.5" />} onClick={() => setState({ view: "series" })} title="Alle Serien untereinander ansehen, vorsortieren und korrigieren">
+          Serien prüfen
         </Button>
       )}
       {filtersActive(f) && (
@@ -573,7 +570,42 @@ function RatingSection() {
         <Stars value={rating} onChange={(n) => void setRating(keys, n)} />
         <FlagButtons value={flag} onChange={(f) => void setFlag(keys, f)} />
       </div>
-      <p className="mt-1.5 text-[11px] text-subtle touch:text-[12.5px]">Sterne werden in Immich gespeichert. Tasten: 0–5, P, X, U</p>
+      <p className="mt-1.5 text-[11px] text-subtle touch:text-[12.5px]">Sterne werden in Immich gespeichert. Tasten: 0–5, M, X, U · ⌘Z rückgängig</p>
+    </Section>
+  );
+}
+
+/** Culling in the catalog panel: start the loupe or the series overview, auto-advance, undo. */
+function CullSection() {
+  const auto = useApp((s) => s.autoAdvance);
+  const count = useApp(visibleAssets).length;
+  const all = useApp((s) => s.assets);
+  const series = useMemo(() => new Set([...seriesMap(all).values()].map((x) => x.key)).size, [all]);
+  const row = "flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left text-[13px] text-muted hover:bg-surface-2 hover:text-fg touch:py-2.5 touch:text-[16px]";
+  return (
+    <Section title="Aussortieren" id="cull">
+      <button className={row} disabled={!count} onClick={() => openLoupe()}>
+        <Maximize className="size-4" />
+        <span className="flex-1">Sichten (Vollbild)</span>
+        <span className="text-[11px] text-subtle">E</span>
+      </button>
+      <button className={row} onClick={() => setState({ view: "series" })}>
+        <Layers className="size-4" />
+        <span className="flex-1">Serien prüfen</span>
+        <span className="text-[11px] text-subtle tabular-nums">{series || ""}</span>
+      </button>
+      <button className={row} onClick={() => void undo()}>
+        <Undo2 className="size-4" />
+        <span className="flex-1">Rückgängig</span>
+        <span className="text-[11px] text-subtle">⌘Z</span>
+      </button>
+      <div className="px-2 pt-1.5" title="Nach Sternen oder Markieren automatisch zum nächsten Foto">
+        <Toggle
+          checked={auto}
+          onChange={(v) => setState({ autoAdvance: v })}
+          label={<span className="text-[13px] text-muted touch:text-[15px]">Auto-Weiter</span>}
+        />
+      </div>
     </Section>
   );
 }

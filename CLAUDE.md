@@ -65,10 +65,14 @@
   (neue Felder mit Default in `DEF`, `full()` füllt fehlende auf). Gruppen = Einheit für Kopieren/Sync/Presets.
 - Aussortieren (`lib/cull.ts`, `lib/filters.ts`, `components/Cull.tsx`, Server `cull.ts`): Sterne 0–5 in Immich
   (`PUT /api/assets {ids, rating}`), Markieren/Ablehnen nur in Immerse (`asset_marks.flag` 1/−1/0). Tasten global
-  (P/X/U, 0–5, Umschalt bzw. Feststelltaste oder „Auto-Weiter“ = weiter), Lupe „Sichten“ (E, Wischen ↑ markieren
-  ↓ ablehnen) und Vergleich (C, 2–4 Fotos, gemeinsamer Zoom). Filterleiste wirkt über `visibleAssets` (gecacht) auf
+  (M/X/U – Wayne will M statt P –, 0–5, Umschalt bzw. Feststelltaste oder „Auto-Weiter“ = weiter, ⌘Z in der
+  Bibliothek = Rückgängig über `undo()`), Lupe „Sichten“ (E, Wischen ↑ markieren ↓ ablehnen, auch im Entwickeln)
+  und Vergleich (C, 2–4 Fotos, gemeinsamer Zoom; ganze Serie bis 9). Serien-Übersicht (`view: "series"`) zum
+  Prüfen/Vorsortieren; Lupe/Vergleich kehren über `back` dorthin zurück. Eigenes Kontextmenü (`ContextMenu.tsx`,
+  Rechtsklick bzw. lange drücken), `img` ohne iOS-Callout; `body` ist `position: fixed`. Filterleiste wirkt über `visibleAssets` (gecacht) auf
   Raster, Filmstreifen und Tasten. Schärfe (`lib/sharpness.ts`) misst der Browser an der Immich-Vorschau (Laplace
-  in den schärfsten Kacheln, 1024 px), gespeichert in `asset_marks.sharp`. Serien = gleiche Kamera, ≤ 3 s Abstand;
+  in den schärfsten Kacheln, 1024 px), gespeichert in `asset_marks.sharp`. Serien = gleiche Kamera, ≤ 3 s Abstand, getrennt
+  bei anderem Bildinhalt (16×16-Signatur + Farbigkeit in `asset_marks.sig`, `sigDistance` > 0,3; s/w ≠ Farbe);
   „unscharf?“ relativ zum Schärfsten der Serie (< 60 %), sonst absolut (`BLUR_ABS`). Abgelehnte → Immich-Papierkorb.
 - Immich-API: Version 3.x (`/api/search/metadata`, `/api/timeline/buckets`, Upload `POST /api/assets`
   ohne deviceId/deviceAssetId, Papierkorb `DELETE /api/assets {force:false}`).

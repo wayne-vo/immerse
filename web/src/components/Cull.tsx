@@ -3,14 +3,15 @@
  * zoom), the rating controls and the global rating keys (P/X/U, 0–5) like Lightroom.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ChevronLeft, ChevronRight, Columns2, Crosshair, Flag, FlagOff, Layers, Star, X, ZoomIn, ZoomOut } from "lucide-react";
+import { ChevronLeft, ChevronRight, Columns2, Crosshair, Flag, FlagOff, Layers, Star, Undo2, X, ZoomIn, ZoomOut } from "lucide-react";
 import { type LibAsset } from "../lib/api";
-import { cullTargets, openCompare, setFlag, setRating, sortSeries } from "../lib/cull";
+import { cullTargets, openCompare, openLoupe, openSeries, setFlag, setRating, sortSeries, undo, undoAction } from "../lib/cull";
 import { isBlurry, seriesMap, type SeriesInfo } from "../lib/filters";
 import { measure } from "../lib/sharpness";
 import { getState, setState, useApp, visibleAssets } from "../lib/store";
 import { useLayout } from "../lib/layout";
 import { cn, IconButton, toast, Toggle } from "./ui";
+import { openPhotoMenu } from "./ContextMenu";
 
 // ---- Controls -------------------------------------------------------------------------------
 
@@ -54,7 +55,7 @@ export function FlagButtons({ value, onChange, big }: { value: number; onChange:
       </button>
       <button
         type="button"
-        title="Markieren (P)"
+        title="Markieren (M)"
         onClick={(e) => {
           e.stopPropagation();
           onChange(value === 1 ? 0 : 1);
@@ -68,14 +69,28 @@ export function FlagButtons({ value, onChange, big }: { value: number; onChange:
 }
 
 /** Small badges: series position, sharpest of the series, possibly out of focus. */
-export function FocusBadges({ a, series, className }: { a: LibAsset; series?: SeriesInfo; className?: string }) {
+export function FocusBadges({ a, series, className, clickable }: { a: LibAsset; series?: SeriesInfo; className?: string; clickable?: boolean }) {
   const best = series?.best === a.id;
   const blurry = isBlurry(a, series);
   if (!series && !blurry) return null;
   return (
     <span className={cn("flex items-center gap-1", className)}>
       {series && (
-        <span className="flex items-center gap-0.5 rounded bg-black/55 px-1 text-[9.5px] font-semibold text-white/85 touch:text-[11px]" title="Serie (kurz nacheinander aufgenommen)">
+        <span
+          className={cn(
+            "flex items-center gap-0.5 rounded bg-black/55 px-1 text-[9.5px] font-semibold text-white/85 touch:text-[11px]",
+            clickable && "pointer-events-auto cursor-pointer py-0.5 hover:bg-black/80 touch:px-1.5 touch:py-1",
+          )}
+          title={clickable ? "Serie anzeigen" : "Serie (kurz nacheinander aufgenommen)"}
+          onClick={
+            clickable
+              ? (e) => {
+                  e.stopPropagation();
+                  openSeries(series.ids, a.id);
+                }
+              : undefined
+          }
+        >
           <Layers className="size-2.5" />
           {series.ids.indexOf(a.id) + 1}/{series.ids.length}
         </span>
@@ -104,6 +119,11 @@ export function useCullKeys() {
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
       if ((e.target as HTMLElement)?.closest("input, textarea, select, [contenteditable]")) return;
+      // ⌘Z / Ctrl+Z in the library takes back ratings and flags (Develop has its own history)
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === "z" && getState().module === "library") {
+        e.preventDefault();
+        return void undo();
+      }
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const s = getState();
       const mods = { shiftKey: e.shiftKey, capsLock: e.getModifierState?.("CapsLock") };
@@ -114,11 +134,11 @@ export function useCullKeys() {
         void setRating(cullTargets(), Number(digit[1]), mods);
         return;
       }
-      if (k === "p") return void setFlag(cullTargets(), 1, mods);
+      if (k === "m") return void setFlag(cullTargets(), 1, mods);
       if (k === "x") return void setFlag(cullTargets(), -1, mods);
       if (k === "u") return void setFlag(cullTargets(), 0, mods);
       if (s.module !== "library") return;
-      if (k === "e" && s.view === "grid" && s.current) return setState({ view: "loupe" });
+      if (k === "e" && (s.view === "grid" || s.view === "series") && s.current) return openLoupe();
       if (k === "c" && s.view !== "compare") {
         const ids = s.selection.length >= 2 ? s.selection : [];
         if (ids.length >= 2 && ids.length <= 4) openCompare(ids);
@@ -126,7 +146,9 @@ export function useCullKeys() {
         return;
       }
       if (s.view === "grid") return;
-      if (e.key === "Escape" || k === "g") return setState({ view: "grid" });
+      if (k === "g") return setState({ view: "grid", back: "grid" });
+      if (e.key === "Escape") return setState(s.view === "series" ? { view: "grid", back: "grid" } : { view: s.back });
+      if (s.view === "series") return;
       if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
         e.preventDefault();
         const d = e.key === "ArrowRight" ? 1 : -1;
@@ -168,7 +190,7 @@ function PhotoPane({ a, zoom, setZoom, gestures }: { a: LibAsset; zoom: Zoom; se
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
-  const drag = useRef<{ x: number; y: number; t: number; id: number; moved: boolean } | null>(null);
+  const drag = useRef<{ x: number; y: number; t: number; id: number; moved: boolean; hold?: number } | null>(null);
   const lastTap = useRef(0);
 
   // zoomed size: original pixels at device resolution, at least twice the fitted size
@@ -190,8 +212,21 @@ function PhotoPane({ a, zoom, setZoom, gestures }: { a: LibAsset; zoom: Zoom; se
     <div
       ref={ref}
       className={cn("relative h-full w-full touch-none overflow-hidden select-none", zoom.on ? "cursor-zoom-out" : "cursor-zoom-in")}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        openPhotoMenu(a.id, e.clientX, e.clientY);
+      }}
       onPointerDown={(e) => {
-        drag.current = { x: e.clientX, y: e.clientY, t: Date.now(), id: e.pointerId, moved: false };
+        const d = { x: e.clientX, y: e.clientY, t: Date.now(), id: e.pointerId, moved: false, hold: undefined as number | undefined };
+        // touch: press and hold opens the photo menu
+        if (e.pointerType !== "mouse" && !zoom.on)
+          d.hold = window.setTimeout(() => {
+            if (drag.current !== d || d.moved) return;
+            d.moved = true;
+            drag.current = null;
+            openPhotoMenu(a.id, d.x, d.y);
+          }, 500);
+        drag.current = d;
         try {
           (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
         } catch {
@@ -204,7 +239,10 @@ function PhotoPane({ a, zoom, setZoom, gestures }: { a: LibAsset; zoom: Zoom; se
         if (!d || d.id !== e.pointerId) return;
         const dx = e.clientX - d.x;
         const dy = e.clientY - d.y;
-        if (Math.abs(dx) + Math.abs(dy) > 6) d.moved = true;
+        if (Math.abs(dx) + Math.abs(dy) > 6) {
+          d.moved = true;
+          window.clearTimeout(d.hold);
+        }
         if (zoom.on && e.pointerType !== "mouse") {
           // touch: drag the photo
           d.x = e.clientX;
@@ -220,6 +258,7 @@ function PhotoPane({ a, zoom, setZoom, gestures }: { a: LibAsset; zoom: Zoom; se
         const d = drag.current;
         drag.current = null;
         if (!d) return;
+        window.clearTimeout(d.hold);
         const dx = e.clientX - d.x;
         const dy = e.clientY - d.y;
         if (!zoom.on && gestures && d.moved && Date.now() - d.t < 800) {
@@ -265,13 +304,19 @@ export function CullView() {
   const view = useApp((s) => s.view);
   const module = useApp((s) => s.module);
   if (module !== "library" || view === "grid") return null;
-  return view === "loupe" ? <Loupe /> : <Compare />;
+  return view === "loupe" ? <Loupe /> : view === "compare" ? <Compare /> : <SeriesReview />;
 }
 
 function TopBar({ children }: { children: React.ReactNode }) {
+  const view = useApp((s) => s.view);
+  const back = useApp((s) => s.back);
+  const toSeries = view !== "series" && back === "series";
   return (
     <div className="flex h-12 shrink-0 items-center gap-2 border-b border-line bg-bg/90 px-3 touch:h-14">
-      <IconButton title="Zurück zum Raster (Esc)" onClick={() => setState({ view: "grid" })}>
+      <IconButton
+        title={toSeries ? "Zurück zur Serien-Übersicht (Esc)" : "Zurück zum Raster (Esc)"}
+        onClick={() => setState(toSeries ? { view: "series" } : { view: "grid", back: "grid" })}
+      >
         <X className="size-4" />
       </IconButton>
       {children}
@@ -339,7 +384,8 @@ function Loupe() {
   const keepBest = async () => {
     if (!series?.best) return toast("Serie wird noch auf Schärfe geprüft …");
     const r = await sortSeries(series.ids);
-    toast(r.rejected ? `Schärfstes markiert, ${r.rejected} abgelehnt` : "Nichts zu tun: Fotos der Serie sind schon markiert", "success");
+    if (r.rejected) toast(`Schärfstes markiert, ${r.rejected} abgelehnt`, "success", undoAction);
+    else toast("Nichts zu tun: Fotos der Serie sind schon markiert");
   };
   return (
     <div className="fixed inset-0 z-40 flex flex-col bg-canvas pt-[var(--top-strip,0px)] pb-[env(safe-area-inset-bottom)]">
@@ -354,8 +400,8 @@ function Loupe() {
             <FocusBadges a={a} series={series} />
           </div>
         </div>
-        {series && !phone && (
-          <IconButton title="Serie vergleichen" onClick={() => openCompare(series.ids.slice(Math.max(0, Math.min(series.ids.indexOf(a.id), series.ids.length - 4)), undefined))}>
+        {series && (
+          <IconButton title="Ganze Serie nebeneinander" onClick={() => openSeries(series.ids, a.id)}>
             <Columns2 className="size-4" />
           </IconButton>
         )}
@@ -394,6 +440,7 @@ function Loupe() {
           </div>
         )}
       </div>
+      {series && <SeriesStrip series={series} current={a.id} />}
       <div className="flex shrink-0 flex-wrap items-center justify-center gap-x-4 gap-y-1 border-t border-line bg-bg/90 px-3 py-2">
         <FlagButtons value={a.flag} onChange={(f) => flag(f === 0 ? a.flag : f)} big={layout !== "desktop"} />
         <Stars value={a.rating ?? 0} onChange={(n) => void setRating([a.id], n)} size={layout === "desktop" ? "md" : "lg"} />
@@ -403,7 +450,7 @@ function Loupe() {
             Schärfstes behalten
           </button>
         )}
-        {layout === "desktop" && <span className="text-[11px] text-subtle">P markieren · X ablehnen · U aufheben · 0–5 Sterne · Umschalt = weiter</span>}
+        {layout === "desktop" && <span className="text-[11px] text-subtle">M markieren · X ablehnen · U aufheben · 0–5 Sterne · Umschalt = weiter</span>}
         {layout !== "desktop" && <span className="w-full text-center text-[11.5px] text-subtle">↑ markieren · ↓ ablehnen · ← → blättern · 2× tippen = Zoom</span>}
       </div>
     </div>
@@ -433,11 +480,31 @@ function Compare() {
   // sharpest of the compared photos (once all are measured)
   const best = list.length >= 2 && list.every((a) => a.sharp !== null) ? list.reduce((b, a) => ((a.sharp ?? 0) > (b.sharp ?? 0) ? a : b)).id : null;
   const portrait = window.innerHeight > window.innerWidth;
-  const cols = list.length === 4 ? 2 : portrait && layout === "phone" ? 1 : list.length;
+  const n = list.length;
+  const cols =
+    layout === "phone" && portrait ? (n <= 2 ? 1 : 2) : n === 4 ? 2 : n <= 3 ? n : n <= 6 ? 3 : Math.ceil(Math.sqrt(n));
+  const isSeries = n >= 2 && n === (series.get(list[0].id)?.ids.length ?? 0) && list.every((a) => series.get(a.id)?.key === series.get(list[0].id)?.key);
   return (
     <div className="fixed inset-0 z-40 flex flex-col bg-canvas pt-[var(--top-strip,0px)] pb-[env(safe-area-inset-bottom)]">
       <TopBar>
-        <span className="flex-1 text-[13px] font-semibold touch:text-[15px]">Vergleich · {list.length} Fotos</span>
+        <span className="flex-1 text-[13px] font-semibold touch:text-[15px]">
+          {isSeries ? "Serie" : "Vergleich"} · {list.length} Fotos
+        </span>
+        {isSeries && (
+          <button
+            onClick={async () => {
+              if (!list.every((a) => a.sharp !== null)) return toast("Serie wird noch auf Schärfe geprüft …");
+              const r = await sortSeries(ids);
+              if (r.rejected) toast(`Schärfstes markiert, ${r.rejected} abgelehnt`, "success", undoAction);
+              else toast("Nichts zu tun: Fotos sind schon markiert");
+            }}
+            className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12px] font-semibold text-muted hover:bg-surface-2 hover:text-fg touch:text-[14px]"
+            title="Schärfstes Foto markieren, die anderen ablehnen"
+          >
+            <Crosshair className="size-4" />
+            Schärfstes behalten
+          </button>
+        )}
         <IconButton title="Gemeinsamer Zoom (Z, Klick oder Doppeltippen)" active={zoom.on} onClick={() => setZoom({ ...zoom, on: !zoom.on })}>
           {zoom.on ? <ZoomOut className="size-4" /> : <ZoomIn className="size-4" />}
         </IconButton>
@@ -461,7 +528,7 @@ function Compare() {
                   <Crosshair className="size-3" /> Schärfstes
                 </span>
               )}
-              {best !== a.id && <FocusBadges a={a} series={series.get(a.id)} />}
+              {best !== a.id && <FocusBadges a={a} series={isSeries ? undefined : series.get(a.id)} />}
               {list.length > 2 && (
                 <button className="text-subtle hover:text-fg" title="Aus dem Vergleich nehmen" onClick={() => setState((s) => ({ compareIds: s.compareIds.filter((x) => x !== a.id) }))}>
                   <X className="size-3.5" />
@@ -470,6 +537,170 @@ function Compare() {
             </div>
           </div>
         ))}
+      </div>
+    </div>
+  );
+}
+
+/** All photos of the series in the loupe, to jump between them (sharpest marked). */
+function SeriesStrip({ series, current }: { series: SeriesInfo; current: string }) {
+  const all = useApp((s) => s.assets);
+  const byId = useMemo(() => new Map(all.map((a) => [a.id, a])), [all]);
+  return (
+    <div className="scroll-thin flex shrink-0 items-center gap-1.5 overflow-x-auto border-t border-line bg-bg/90 px-3 py-1.5">
+      <span className="flex shrink-0 items-center gap-1 pr-1 text-[11px] font-semibold text-subtle touch:text-[12.5px]">
+        <Layers className="size-3.5" />
+        Serie
+      </span>
+      {series.ids.map((id) => {
+        const x = byId.get(id);
+        if (!x) return null;
+        return (
+          <button
+            key={id}
+            onClick={() => setState({ current: id, selection: [id], anchor: id })}
+            className={cn(
+              "relative h-12 w-16 shrink-0 overflow-hidden rounded-md border-2 touch:h-14 touch:w-20",
+              id === current ? "border-accent" : "border-transparent opacity-80 hover:opacity-100",
+            )}
+          >
+            <img src={`/api/assets/${id}/thumb`} alt="" draggable={false} className={cn("h-full w-full object-cover", x.flag === -1 && "opacity-35")} />
+            {series.best === id && <Crosshair className="absolute top-0.5 right-0.5 size-3.5 rounded-full bg-white p-px text-black" />}
+            {x.flag === 1 && <Flag className="absolute bottom-0.5 left-0.5 size-3.5 rounded bg-white p-px text-black" />}
+            {x.flag === -1 && <FlagOff className="absolute bottom-0.5 left-0.5 size-3.5 rounded bg-danger p-px text-black" />}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+// ---- Series overview ------------------------------------------------------------------------
+
+/** Every series of the loaded photos as a row, to check (and fix) what "Serien vorsortieren" did. */
+function SeriesReview() {
+  const layout = useLayout();
+  const all = useApp((s) => s.assets);
+  const current = useApp((s) => s.current);
+  const map = useMemo(() => seriesMap(all), [all]);
+  const byId = useMemo(() => new Map(all.map((a) => [a.id, a])), [all]);
+  // newest first, like the grid
+  const list = useMemo(() => {
+    const seen = new Set<string>();
+    const out: SeriesInfo[] = [];
+    for (const a of all) {
+      const s = map.get(a.id);
+      if (s && !seen.has(s.key)) {
+        seen.add(s.key);
+        out.push(s);
+      }
+    }
+    return out;
+  }, [all, map]);
+  const [onlyOpen, setOnlyOpen] = useState(false);
+  useEffect(() => measure(list.flatMap((s) => s.ids), true), [list]);
+  const shown = onlyOpen ? list.filter((s) => s.ids.some((id) => byId.get(id)?.flag === 0)) : list;
+  const sortAll = async () => {
+    if (list.some((s) => !s.best)) return toast("Serien werden noch auf Schärfe geprüft …");
+    const r = await sortSeries();
+    if (r.rejected) toast(`${r.series} Serien: Schärfstes markiert, ${r.rejected} abgelehnt`, "success", undoAction);
+    else toast("Keine Serie mit unmarkierten Fotos");
+  };
+  const h = layout === "phone" ? 96 : layout === "tablet" ? 150 : 132;
+  return (
+    <div className="fixed inset-0 z-40 flex flex-col bg-canvas pt-[var(--top-strip,0px)] pb-[env(safe-area-inset-bottom)]">
+      <TopBar>
+        <span className="min-w-0 flex-1 truncate text-[13px] font-semibold touch:text-[15px]">Serien · {list.length}</span>
+        <Toggle
+          checked={onlyOpen}
+          onChange={setOnlyOpen}
+          label={<span className="text-[12px] whitespace-nowrap text-muted touch:text-[14px]">{layout === "phone" ? "Offene" : "Nur offene"}</span>}
+        />
+        <IconButton title="Rückgängig (⌘Z)" onClick={() => void undo()}>
+          <Undo2 className="size-4" />
+        </IconButton>
+        <button
+          onClick={() => void sortAll()}
+          className="flex items-center gap-1.5 rounded-lg bg-surface-2 px-2.5 py-1.5 text-[12px] font-semibold text-fg hover:bg-surface-3 touch:text-[14px]"
+          title="In jeder Serie das schärfste Foto markieren und die übrigen ablehnen (nur unmarkierte Fotos)"
+        >
+          <Crosshair className="size-4" />
+          {layout === "phone" ? "Vorsortieren" : "Alle vorsortieren"}
+        </button>
+      </TopBar>
+      <div className="scroll-thin min-h-0 flex-1 overflow-y-auto">
+        {!shown.length && <p className="p-6 text-center text-muted">{list.length ? "Alle Serien sind markiert." : "Keine Serien gefunden."}</p>}
+        {shown.map((ser, n) => {
+          const first = byId.get(ser.ids[0]);
+          return (
+            <section key={ser.key} className="border-b border-line px-3 py-2.5 touch:px-4">
+              <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1">
+                <span className="text-[12.5px] font-semibold touch:text-[14.5px]">
+                  Serie {n + 1} · {ser.ids.length} Fotos
+                </span>
+                {first && (
+                  <span className="text-[11.5px] text-subtle tabular-nums touch:text-[13px]">
+                    {new Date(first.date).toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "medium" })}
+                  </span>
+                )}
+                <span className="flex-1" />
+                <button
+                  className="flex items-center gap-1 rounded-md px-2 py-1 text-[12px] font-semibold text-muted hover:bg-surface-2 hover:text-fg touch:text-[13.5px]"
+                  onClick={async () => {
+                    if (!ser.best) return toast("Serie wird noch auf Schärfe geprüft …");
+                    const r = await sortSeries(ser.ids);
+                    if (r.rejected) toast(`Schärfstes markiert, ${r.rejected} abgelehnt`, "success", undoAction);
+                    else toast("Nichts zu tun: alle Fotos sind schon markiert");
+                  }}
+                >
+                  <Crosshair className="size-3.5" /> Schärfstes behalten
+                </button>
+                <button
+                  className="flex items-center gap-1 rounded-md px-2 py-1 text-[12px] font-semibold text-muted hover:bg-surface-2 hover:text-fg touch:text-[13.5px]"
+                  onClick={() => void setFlag(ser.ids, 0)}
+                >
+                  <Undo2 className="size-3.5" /> Markierungen aufheben
+                </button>
+              </div>
+              <div className="scroll-thin flex gap-2 overflow-x-auto pb-1">
+                {ser.ids.map((id) => {
+                  const a = byId.get(id);
+                  if (!a) return null;
+                  const ratio = a.width && a.height ? a.width / a.height : 1.5;
+                  return (
+                    <div key={id} className="flex shrink-0 flex-col items-center gap-1">
+                      <button
+                        onClick={() => openLoupe(id)}
+                        title="Groß ansehen"
+                        style={{ height: h, width: Math.round(h * ratio) }}
+                        className={cn(
+                          "relative overflow-hidden rounded-md border-2 bg-surface-2",
+                          a.flag === 1 ? "border-white" : a.flag === -1 ? "border-danger/70" : id === current ? "border-line-strong" : "border-transparent",
+                        )}
+                      >
+                        <img src={`/api/assets/${id}/thumb`} alt="" loading="lazy" draggable={false} className={cn("h-full w-full object-cover", a.flag === -1 && "opacity-35")} />
+                        <span className="absolute inset-x-1 top-1 flex items-center gap-1">
+                          {ser.best === id && (
+                            <span className="flex items-center gap-0.5 rounded bg-white/90 px-1 text-[9.5px] font-bold text-black touch:text-[11px]">
+                              <Crosshair className="size-2.5" /> Schärfstes
+                            </span>
+                          )}
+                          {isBlurry(a, ser) && <span className="rounded bg-warning/85 px-1 text-[9.5px] font-bold text-black touch:text-[11px]">unscharf?</span>}
+                        </span>
+                        {a.flag !== 0 && (
+                          <span className={cn("absolute right-1 bottom-1 rounded p-0.5 text-black", a.flag === 1 ? "bg-white/90" : "bg-danger/90")}>
+                            {a.flag === 1 ? <Flag className="size-3.5" /> : <FlagOff className="size-3.5" />}
+                          </span>
+                        )}
+                      </button>
+                      <FlagButtons value={a.flag} onChange={(f) => void setFlag([id], f)} />
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          );
+        })}
       </div>
     </div>
   );

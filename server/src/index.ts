@@ -121,6 +121,8 @@ interface LibAsset {
   flag: number;
   /** Focus score measured by the browser, null = not measured yet. */
   sharp: number | null;
+  /** Picture signature for splitting series by content (see web lib/sharpness.ts). */
+  sig: string | null;
   camera: string | null;
 }
 
@@ -142,6 +144,7 @@ function toLib(a: ImmichAsset, meta: Meta): LibAsset {
     rating: e?.rating ?? null,
     flag: m?.flag ?? 0,
     sharp: m?.sharp ?? null,
+    sig: m?.sig ?? null,
     camera: [e?.make, e?.model].filter(Boolean).join(" ") || null,
   };
 }

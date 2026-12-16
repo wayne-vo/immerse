@@ -1,4 +1,5 @@
 import type { LibAsset } from "./api";
+import { sigDistance } from "./sharpness";
 
 /** Library filter bar, like the attribute/metadata filter in Lightroom. Persisted per browser. */
 export interface Filters {
@@ -22,8 +23,13 @@ export const filtersActive = (f: Filters) =>
 
 // ---- Series (bursts) ------------------------------------------------------------------------
 
-/** Photos of the same camera taken at most this far apart belong to one series. */
+/** Photos of the same camera taken at most this far apart belong to one series … */
 const SERIES_GAP_MS = 3000;
+/**
+ * … unless their pictures differ more than this (sigDistance): a new pose or framing, or b/w against colour,
+ * starts a new series. Handheld bursts stay below ~0.2, unrelated pictures and b/w vs colour reach 1.
+ */
+const SERIES_SPLIT = 0.3;
 
 export interface SeriesInfo {
   /** Id of the series (its first photo). */
@@ -63,7 +69,13 @@ export function seriesMap(assets: LibAsset[]): Map<string, SeriesInfo> {
   };
   for (const x of sorted) {
     const prev = run[run.length - 1];
-    if (prev && (x.t - prev.t > SERIES_GAP_MS || (x.a.camera ?? "") !== (prev.a.camera ?? ""))) close();
+    if (
+      prev &&
+      (x.t - prev.t > SERIES_GAP_MS ||
+        (x.a.camera ?? "") !== (prev.a.camera ?? "") ||
+        (x.a.sig && prev.a.sig && sigDistance(x.a.sig, prev.a.sig) > SERIES_SPLIT))
+    )
+      close();
     run.push(x);
   }
   close();

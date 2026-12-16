@@ -304,13 +304,13 @@ export function Modal({
 
 // ---- Toasts ---------------------------------------------------------------------------
 
-type Toast = { id: number; text: string; tone: "info" | "error" | "success" };
+type Toast = { id: number; text: string; tone: "info" | "error" | "success"; action?: { label: string; run: () => void } };
 let toastId = 0;
 const listeners = new Set<(t: Toast[]) => void>();
 let toasts: Toast[] = [];
 
-export function toast(text: string, tone: Toast["tone"] = "info") {
-  const t = { id: ++toastId, text, tone };
+export function toast(text: string, tone: Toast["tone"] = "info", action?: Toast["action"]) {
+  const t = { id: ++toastId, text, tone, action };
   toasts = [...toasts, t];
   listeners.forEach((l) => l(toasts));
   setTimeout(
@@ -318,7 +318,7 @@ export function toast(text: string, tone: Toast["tone"] = "info") {
       toasts = toasts.filter((x) => x.id !== t.id);
       listeners.forEach((l) => l(toasts));
     },
-    tone === "error" ? 7000 : 3500,
+    tone === "error" || action ? 7000 : 3500,
   );
 }
 
@@ -339,6 +339,18 @@ export function Toaster() {
           )}
         >
           {t.text}
+          {t.action && (
+            <button
+              className="pointer-events-auto ml-3 rounded-md bg-surface-3 px-2 py-0.5 font-semibold text-fg hover:bg-surface-2 touch:px-3 touch:py-1.5"
+              onClick={() => {
+                t.action!.run();
+                toasts = toasts.filter((x) => x.id !== t.id);
+                listeners.forEach((l) => l(toasts));
+              }}
+            >
+              {t.action.label}
+            </button>
+          )}
         </div>
       ))}
     </div>

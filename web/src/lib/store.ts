@@ -22,7 +22,9 @@ export interface AppState {
   /** Culling: jump to the next photo after a rating or flag (like Caps Lock in Lightroom). */
   autoAdvance: boolean;
   /** Full-screen culling views over the library: one photo (loupe) or 2–4 side by side (compare). */
-  view: "grid" | "loupe" | "compare";
+  view: "grid" | "loupe" | "compare" | "series";
+  /** Where the loupe and compare go back to (the series overview opens them too). */
+  back: "grid" | "series";
   compareIds: string[];
 }
 
@@ -62,6 +64,7 @@ let state: AppState = {
   })(),
   autoAdvance: localStorage.getItem("immerse.autoAdvance") === "1",
   view: "grid",
+  back: "grid",
   compareIds: [],
 };
 
