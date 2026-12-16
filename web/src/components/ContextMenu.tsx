@@ -2,13 +2,14 @@
  * Context menu for photos (right click, or press and hold on the iPad/iPhone) instead of the browser's
  * "save image / share / copy" menu. Used by the grid, filmstrip, loupe, compare and the series overview.
  */
-import { CheckSquare, ClipboardCopy, ClipboardPaste, Columns2, ExternalLink, Flag, FlagOff, Layers, Maximize, RotateCcw, SlidersHorizontal, Undo2 } from "lucide-react";
+import { CheckSquare, ClipboardCopy, ClipboardPaste, Columns2, ExternalLink, Flag, FlagOff, Layers, Maximize, RotateCcw, Send, SlidersHorizontal, Undo2 } from "lucide-react";
 import { api, type AssetInfo } from "../lib/api";
 import { copySettings, DEFAULT_COPY_GROUPS, fetchRecipes, pasteSettings, resetMany } from "../lib/actions";
 import { openCompare, openLoupe, openSeries, setFlag, setRating } from "../lib/cull";
 import { seriesMap } from "../lib/filters";
 import { getState, setState, visibleAssets } from "../lib/store";
 import { Stars } from "./Cull";
+import { openFinalize } from "./dialogs";
 import { toast } from "./ui";
 import { openMenu, useLongPress, type MenuEntry } from "./Menu";
 
@@ -108,6 +109,11 @@ export function photoEntries(id: string): MenuEntry[] {
       onClick: () => confirm(many ? `Bearbeitung von ${ids.length} Fotos zurücksetzen?` : "Bearbeitung zurücksetzen?") && resetMany(ids),
     },
     "-",
+    {
+      label: many ? `Finalisieren (${ids.length}) …` : "Finalisieren …",
+      icon: <Send />,
+      onClick: () => openFinalize(ids),
+    },
     !many && {
       label: "In Immich öffnen",
       icon: <ExternalLink />,

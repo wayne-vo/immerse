@@ -74,6 +74,9 @@
   in den schärfsten Kacheln, 1024 px), gespeichert in `asset_marks.sharp`. Serien = gleiche Kamera, ≤ 3 s Abstand, getrennt
   bei anderem Bildinhalt (16×16-Signatur + Farbigkeit in `asset_marks.sig`, `sigDistance` > 0,3; s/w ≠ Farbe);
   „unscharf?“ relativ zum Schärfsten der Serie (< 60 %), sonst absolut (`BLUR_ABS`). Abgelehnte → Immich-Papierkorb.
+- Finalisieren: `openFinalize(ids)` öffnet den Dialog von überall (`FinalizeHost` in `App.tsx`), auch über das Foto-Kontextmenü.
+  Seitenleiste: Abschnitte „Einstellungen übertragen“ (`TransferSection`) und „Finalisieren“ (`FinalizeSection`); auf
+  iPad/iPhone heißt der Tab „Finalisieren“ (früher „Mehr“). Auswahl mit ⌘/Strg/Umschalt auch im Touch-Layout (iPad-Tastatur).
 - Kontextmenü überall (`components/Menu.tsx`): `MenuHost` (in `main.tsx`) schluckt jeden Rechtsklick, den keine
   Komponente behandelt – nie das Browser-/iOS-Menü („Schreibtools“). Bereiche geben Einträge per `onMenu(() => [...])`
   bzw. `openMenu`, Touch per `useLongPress` (nicht im Entwickeln: dort zeigt Gedrückthalten das Original). Fotos:

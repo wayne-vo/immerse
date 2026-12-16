@@ -7,6 +7,7 @@ import { GROUPS, GROUP_LABEL, LOCAL_GROUPS, type Group } from "../lib/engine/rec
 import { Button, Checkbox, cn, Field, Input, Modal, Toggle, toast } from "./ui";
 import { SecuritySettings } from "./Security";
 import { extLeft, extStatus } from "../lib/ai";
+import { useApp } from "../lib/store";
 
 /** Lightroom's "Einstellungen kopieren/synchronisieren" dialog: pick the groups. */
 export function GroupDialog({
@@ -63,6 +64,28 @@ export function GroupDialog({
   );
 }
 
+// ---- Finalize: opened from the panel button or the photo context menu ----------------------
+
+const finalOpeners = new Set<(ids: string[]) => void>();
+/** Opens the finalize dialog for these photos (from anywhere: panel, context menu). */
+export function openFinalize(ids: string[]) {
+  for (const o of finalOpeners) o(ids);
+}
+
+/** Mounted once in App, shows the finalize dialog when openFinalize is called. */
+export function FinalizeHost() {
+  const [ids, setIds] = useState<string[] | null>(null);
+  const assets = useApp((s) => s.assets);
+  useEffect(() => {
+    const o = (x: string[]) => setIds(x);
+    finalOpeners.add(o);
+    return () => void finalOpeners.delete(o);
+  }, []);
+  const set = new Set(ids ?? []);
+  const list = assets.filter((a) => set.has(a.id));
+  return <FinalizeDialog open={!!ids && list.length > 0} assets={list} onClose={() => setIds(null)} />;
+}
+
 export function FinalizeDialog({ open, assets, onClose }: { open: boolean; assets: LibAsset[]; onClose: () => void }) {
   const { data: settings } = useQuery({
     queryKey: ["settings"],
@@ -70,6 +93,7 @@ export function FinalizeDialog({ open, assets, onClose }: { open: boolean; asset
     enabled: open,
   });
   const raws = assets.filter((a) => a.raw).length;
+  const plain = assets.filter((a) => !a.edited).length;
   return (
     <Modal
       open={open}
@@ -105,6 +129,15 @@ export function FinalizeDialog({ open, assets, onClose }: { open: boolean; asset
           <li>• Das Original bleibt in Immich (Einstellung „Original in den Papierkorb“ ist aus).</li>
         )}
       </ul>
+      {plain > 0 && (
+        <p className="mt-3 text-[12px] text-subtle">
+          {plain === assets.length
+            ? assets.length === 1
+              ? "Dieses Foto ist noch nicht bearbeitet und wird unverändert als JPEG gespeichert."
+              : "Diese Fotos sind noch nicht bearbeitet und werden unverändert als JPEG gespeichert."
+            : `${plain} der Fotos ${plain === 1 ? "ist" : "sind"} noch nicht bearbeitet und ${plain === 1 ? "wird" : "werden"} unverändert als JPEG gespeichert.`}
+        </p>
+      )}
       <p className="mt-4 flex items-start gap-2 rounded-xl bg-warning-soft px-3 py-2 text-[12px] text-warning">
         <AlertTriangle className="mt-0.5 size-4 shrink-0" />
         Das Rendern läuft in diesem Browserfenster. Bitte offen lassen, bis alle Fotos an den Server übergeben sind.
