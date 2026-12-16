@@ -13,6 +13,8 @@ import { DATA_DIR } from "./config.js";
 import { uid } from "./context.js";
 
 const IOPAINT = (process.env.IOPAINT_URL ?? "").replace(/\/+$/, "");
+/** Automatic mask selections (segment.py in the IOPaint container); defaults to port 8081 of IOPaint's host. */
+const SEGMENT = (process.env.SEGMENT_URL ?? (IOPAINT ? IOPAINT.replace(/:\d+$/, "") + ":8081" : "")).replace(/\/+$/, "");
 const PATCH_DIR = path.join(DATA_DIR, "patches");
 const MAX_B64 = 40_000_000;
 
@@ -61,22 +63,29 @@ const isPng = (b: Uint8Array) => b.length > 8 && b[0] === 0x89 && b[1] === 0x50 
 
 export function aiRoutes(app: Hono) {
   app.get("/api/ai/status", async (c) => {
-    if (!IOPAINT) return c.json({ available: false, reason: "IOPaint ist nicht eingerichtet" });
+    // the automatic selections run next to IOPaint but are asked separately (they can be up while it starts)
+    const masks = SEGMENT
+      ? await fetch(`${SEGMENT}/health`, { signal: AbortSignal.timeout(3000) })
+          .then((r) => r.ok)
+          .catch(() => false)
+      : false;
+    if (!IOPAINT) return c.json({ available: false, masks, reason: "IOPaint ist nicht eingerichtet" });
     try {
       const res = await fetch(`${IOPAINT}/api/v1/server-config`, { signal: AbortSignal.timeout(4000) });
-      if (!res.ok) return c.json({ available: false, reason: `IOPaint antwortet ${res.status}` });
+      if (!res.ok) return c.json({ available: false, masks, reason: `IOPaint antwortet ${res.status}` });
       const cfg = (await res.json()) as { plugins?: { name: string }[]; modelInfos?: { name: string }[] };
       const model = await fetch(`${IOPAINT}/api/v1/model`, { signal: AbortSignal.timeout(4000) })
         .then((r) => r.json() as Promise<{ name?: string }>)
         .catch(() => ({ name: undefined }));
       return c.json({
         available: true,
+        masks,
         model: model.name ?? null,
         models: (cfg.modelInfos ?? []).map((m) => m.name).filter((n) => MODELS.includes(n)),
         segment: !!cfg.plugins?.some((p) => p.name === "InteractiveSeg"),
       });
     } catch (e) {
-      return c.json({ available: false, reason: `IOPaint nicht erreichbar (${(e as Error).message})` });
+      return c.json({ available: false, masks, reason: `IOPaint nicht erreichbar (${(e as Error).message})` });
     }
   });
 
@@ -105,6 +114,28 @@ export function aiRoutes(app: Hono) {
     const pts = clicks.slice(0, 20).map((p) => [Math.round(Number(p[0])), Math.round(Number(p[1])), p[2] ? 1 : 0]);
     const res = await serial(() => iopaint("/api/v1/run_plugin_gen_mask", { name: "InteractiveSeg", image, clicks: pts }, 120_000));
     return new Response(await res.arrayBuffer(), { headers: { "content-type": "image/png" } });
+  });
+
+  /** { image: base64 JPEG (≤ 1024 px), kind: subject | sky | people } → { w, h, masks: [{ label, score, box, area, png }] } */
+  app.post("/api/ai/masks", async (c) => {
+    if (!SEGMENT) return c.json({ error: "Automatische Auswahl ist nicht eingerichtet" }, 503);
+    const { image, kind } = (await c.req.json()) as { image: string; kind: string };
+    if (typeof image !== "string" || image.length > MAX_B64 || !["subject", "sky", "people"].includes(kind)) return c.json({ error: "Ungültige Anfrage" }, 400);
+    try {
+      // the first call loads the model (and may download it), so allow plenty of time
+      const res = await serial(() =>
+        fetch(`${SEGMENT}/segment`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ image, kind }),
+          signal: AbortSignal.timeout(300_000),
+        }),
+      );
+      if (!res.ok) return c.json({ error: `Auswahl fehlgeschlagen (${res.status})` }, 502);
+      return new Response(await res.arrayBuffer(), { headers: { "content-type": "application/json" } });
+    } catch (e) {
+      return c.json({ error: `Automatische Auswahl nicht erreichbar (${(e as Error).message})` }, 502);
+    }
   });
 
   /** Stores a patch PNG (RGB = result, alpha = blend mask); the id is the content hash. */

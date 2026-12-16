@@ -35,7 +35,13 @@ import {
   ClipboardPaste,
   Flag,
   FlagOff,
+  CircleDot,
+  Users,
 } from "lucide-react";
+import { MaskOverlay, type BrushOpts } from "../components/develop/MaskOverlay";
+import { MaskPanel, KIND_LABEL, KIND_SHORT, type MaskKind, type MaskOp, type PeoplePick } from "../components/develop/MaskPanel";
+import { activeMasks, maskLayer, maskSize, type MaskRasters } from "../lib/engine/mask";
+import { findMasks, loadMaskRasters, storeMask, union, type FoundMask } from "../lib/masks";
 import { onMenu, type MenuEntry } from "../components/Menu";
 import { Stars } from "../components/Cull";
 import { aiStatus, extLeft, extStatus, lastExternal, loadPatch, loadPatches, maskUrl, removeArea, segment, strokeMask, type Patch } from "../lib/ai";
@@ -43,7 +49,7 @@ import { AiOverlay, type AiStroke } from "../components/develop/AiOverlay";
 import { api, lensFor, saveRecipe, thumbUploaded, thumbUrl, type AssetInfo } from "../lib/api";
 import { applyToMany, copySettings, DEFAULT_COPY_GROUPS, fetchRecipes, pasteSettings } from "../lib/actions";
 import { autoSource, applySpots } from "../lib/engine/heal";
-import { compact, DEF, full, GROUPS, isEdited, type Full, type Geo, type Spot } from "../lib/engine/recipe";
+import { compact, DEF, full, GROUPS, isEdited, MASK_ADJ, MAX_MASKS, type Full, type Geo, type Mask, type MaskComp, type Spot } from "../lib/engine/recipe";
 import { Renderer } from "../lib/engine/renderer";
 import { loadSource, type Source } from "../lib/engine/source";
 import { PREFETCH_BUDGET, cachedRecipe, cachedSource, clearPrefetch, openSource, prefetchAround, rememberRecipe } from "../lib/engine/prefetch";
@@ -62,7 +68,7 @@ const PREVIEW_EDGE = 3200;
 /** Full resolution for 1:1 and retouching, capped by what the device can hold (linear floats + GPU copies). */
 const FULL_EDGE = { phone: 4096, tablet: 6144, desktop: 16384 } as const;
 
-type Tool = "none" | "crop" | "heal";
+type Tool = "none" | "crop" | "heal" | "mask";
 
 interface HistEntry {
   label: string;
@@ -80,7 +86,7 @@ const ASPECTS: [string, number][] = [
   ["16 : 9", 16 / 9],
 ];
 
-type Panel = "edit" | "presets" | "crop" | "heal" | "history" | "more" | "light" | "color" | "effects" | "detail" | "lens";
+type Panel = "edit" | "presets" | "crop" | "heal" | "mask" | "history" | "more" | "light" | "color" | "effects" | "detail" | "lens";
 type PhoneCat = "light" | "color" | "effects" | "detail" | "lens";
 const PHONE_CATS: [PhoneCat, string][] = [
   ["light", "Licht"],
@@ -168,10 +174,19 @@ export function Develop() {
   const [selSpot, setSelSpot] = useState(-1);
   const [spotsKey, setSpotsKey] = useState("");
   const holdRef = useRef<{ x: number; y: number; held: boolean; timer: number } | null>(null);
+  // ---- masks ----
+  const [selMask, setSelMask] = useState<string | null>(null);
+  const [selComp, setSelComp] = useState(0);
+  const [maskShow, setMaskShow] = useState(() => localStorage.getItem("immerse.maskShow") !== "0");
+  const [mBrush, setMBrush] = useState<BrushOpts>({ r: 0.04, feather: 0.6, flow: 1, erase: false });
+  const rastersRef = useRef<MaskRasters>(new Map());
+  const [rasterV, setRasterV] = useState(0);
+  /** detected people waiting for a choice: as a mask (new or into `into`) or to remove with the AI */
+  const [people, setPeople] = useState<{ found: FoundMask[]; selected: boolean[]; into?: { id: string; op: MaskComp["op"] } } | null>(null);
 
   // Crop/heal finished via their own "Fertig" button: back to the edit panel.
   useEffect(() => {
-    if (tool === "none") setPanel((p) => (p === "crop" || p === "heal" ? (layout !== "desktop" ? "edit" : null) : p));
+    if (tool === "none") setPanel((p) => (p === "crop" || p === "heal" || p === "mask" ? (layout !== "desktop" ? "edit" : null) : p));
   }, [tool, layout]);
 
   const { data: info } = useQuery({ queryKey: ["info", id], queryFn: () => api<AssetInfo>(`/api/assets/${id}/info`), enabled: !!id });
@@ -364,6 +379,22 @@ export function Develop() {
     };
   }, [r.spots, patches]);
 
+  // AI selections the masks use, decoded at mask size
+  const maskIdsKey = r.masks.flatMap((m) => m.comps.map((c) => c.mask ?? "")).join();
+  useEffect(() => {
+    if (!src || !maskIdsKey.replace(/,/g, "")) return;
+    let live = true;
+    void loadMaskRasters(rRef.current, src.w, src.h, rastersRef.current).then(() => live && setRasterV((v) => v + 1));
+    return () => {
+      live = false;
+    };
+  }, [maskIdsKey, src]);
+  useEffect(() => {
+    setSelMask(null);
+    setSelComp(0);
+    setPeople(null);
+  }, [id]);
+
   // a new photo or leaving the tool drops an unfinished AI selection
   const clearAi = () =>
     setAiSel((s) => {
@@ -371,6 +402,7 @@ export function Develop() {
       return { strokes: [], clicks: [], sam: null, url: null };
     });
   useEffect(clearAi, [id, tool]);
+  useEffect(() => setPeople(null), [tool]);
 
   // ---- render ---------------------------------------------------------------------------
   const dpr = window.devicePixelRatio || 1;
@@ -499,7 +531,27 @@ export function Develop() {
       const bh = Math.max(1, Math.round((bw * css.h) / css.w));
       try {
         ren.setLens(lensProfile);
-        ren.render(r, { width: bw, height: bh, before, frame, fullLong: Math.max(info?.width ?? src.w * 2, info?.height ?? src.h * 2, src.w, src.h) });
+        // mask layers: only the ones whose parts changed are rasterised again
+        const { mw, mh } = maskSize(src.w, src.h);
+        const ras = rastersRef.current;
+        const ms = activeMasks(r);
+        ren.setMasks(
+          mw,
+          mh,
+          ms.map((m) => ({
+            key: JSON.stringify([m.comps, m.amount]) + m.comps.map((c) => (c.mask && ras.has(c.mask) ? "+" : "")).join(""),
+            data: () => maskLayer(m, mw, mh, ras),
+          })),
+        );
+        const shown = tool === "mask" && maskShow && selMask ? ms.findIndex((m) => m.id === selMask) : -1;
+        ren.render(r, {
+          width: bw,
+          height: bh,
+          before,
+          frame,
+          fullLong: Math.max(info?.width ?? src.w * 2, info?.height ?? src.h * 2, src.w, src.h),
+          showMask: shown >= 0 ? shown : undefined,
+        });
       } catch (e) {
         setEngineError((e as Error).message);
       }
@@ -507,12 +559,13 @@ export function Develop() {
       histTimer.current = window.setTimeout(() => setHist(ren.histogram()), 120);
     });
     return () => cancelAnimationFrame(raf);
-  }, [r, before, frame, css?.w, css?.h, src, spotsKey, info, dpr, out, renderZ, lensProfile]);
+  }, [r, before, frame, css?.w, css?.h, src, spotsKey, info, dpr, out, renderZ, lensProfile, rasterV, tool, maskShow, selMask]);
 
   // thumbnail after edits (not in crop mode / before view)
   const lastSaved = useRef("");
   useEffect(() => {
-    if (!id || !src || tool === "crop" || before || hIndex === 0) return;
+    // not while the crop frame or the mask overlay is shown (the thumbnail would show them)
+    if (!id || !src || tool === "crop" || tool === "mask" || before || hIndex === 0) return;
     const key = JSON.stringify(r);
     if (key === lastSaved.current) return;
     lastSaved.current = key;
@@ -586,7 +639,7 @@ export function Develop() {
     if (!prev || !id) return;
     const rec = (await fetchRecipes([prev.id]))[prev.id] ?? {};
     const f = full(rec);
-    const next: Full = { ...f, geo: r.geo, spots: r.spots };
+    const next: Full = { ...f, geo: r.geo, spots: r.spots, masks: r.masks };
     commit("Vorherige Einstellungen", next);
   };
 
@@ -623,6 +676,7 @@ export function Develop() {
       else if (e.key === "\\") setBefore((b) => !b);
       else if (e.key === "r") setTool((t) => (t === "crop" ? "none" : "crop"));
       else if (e.key === "q") setTool((t) => (t === "heal" ? "none" : "heal"));
+      else if (e.key === "k") setTool((t) => (t === "mask" ? "none" : "mask"));
       else if (e.key === "z") toggleZoom();
       else if (e.key === "Escape" || e.key === "Enter") setTool("none");
       else if ((e.key === "Delete" || e.key === "Backspace") && tool === "heal" && selSpot >= 0) {
@@ -814,6 +868,221 @@ export function Develop() {
       setAiBusy(null);
     }
   };
+  // ---- masks ----------------------------------------------------------------------------
+  /** sky and people through fal.ai: chosen, or the only way when the local selection is missing */
+  const useExtMask = !!ext?.hasFal && (aiWhere === "ext" || !ai?.masks);
+  const maskKinds: MaskKind[] = [
+    ...(ai?.masks ? (["subject"] as const) : []),
+    ...(ai?.masks || ext?.hasFal ? (["sky", "people"] as const) : []),
+    "brush",
+    "linear",
+    "radial",
+  ];
+  const curMask = r.masks.find((m) => m.id === selMask) ?? null;
+  const curComp = curMask?.comps[selComp] ?? null;
+  /** the recipe with the selected part replaced */
+  const withComp = (c: MaskComp): Full => {
+    const cur = rRef.current;
+    return { ...cur, masks: cur.masks.map((m) => (m.id === selMask ? { ...m, comps: m.comps.map((x, i) => (i === selComp ? c : x)) } : m)) };
+  };
+  const OP_WORD: Record<MaskComp["op"], string> = { add: "Hinzugefügt", sub: "Abgezogen", int: "Schnittmenge" };
+  /** adds a part: as a new mask or to the selected one */
+  const putComp = (c: MaskComp, op: MaskOp, into = selMask) => {
+    const cur = rRef.current;
+    const target = op === "new" ? null : cur.masks.find((m) => m.id === into);
+    if (!target) {
+      if (activeMasks(cur).length >= MAX_MASKS) return toast(`Höchstens ${MAX_MASKS} Masken je Foto`, "error");
+      const base = KIND_SHORT[c.kind];
+      const n = cur.masks.filter((m) => m.name === base || m.name.startsWith(`${base} `)).length;
+      const m: Mask = { id: crypto.randomUUID().slice(0, 8), name: n ? `${base} ${n + 1}` : base, comps: [{ ...c, op: "add" }], adj: { ...MASK_ADJ }, amount: 100 };
+      commit(`Neue Maske: ${m.name}`, { ...cur, masks: [...cur.masks, m] });
+      setSelMask(m.id);
+      setSelComp(0);
+      return;
+    }
+    commit(`${OP_WORD[c.op]}: ${KIND_LABEL[c.kind]}`, { ...cur, masks: cur.masks.map((m) => (m.id === target.id ? { ...m, comps: [...m.comps, c] } : m)) });
+    setSelMask(target.id);
+    setSelComp(target.comps.length);
+  };
+  const addMask = async (kind: MaskKind, op: MaskOp) => {
+    const cop: MaskComp["op"] = op === "new" ? "add" : op;
+    const map = renRef.current?.source ? renRef.current.mapper(r) : null;
+    // gradients start where they make sense on the photo as shown (rotation and crop included)
+    const P = (u: number, v: number): [number, number] => (map ? map.toSrc(u, v) : [u, v]);
+    if (kind === "linear") {
+      const [x0, y0] = P(0.5, 0.05);
+      const [x1, y1] = P(0.5, 0.45);
+      return putComp({ kind, op: cop, x0, y0, x1, y1 }, op);
+    }
+    if (kind === "radial") {
+      const [cx, cy] = P(0.5, 0.5);
+      return putComp({ kind, op: cop, cx, cy, rx: 0.18, ry: 0.13, angle: 0, feather: 0.5 }, op);
+    }
+    if (kind === "brush") return putComp({ kind, op: cop, strokes: [] }, op);
+    if (!src || aiBusy) return;
+    setAiBusy(kind === "people" ? "Suche Personen …" : kind === "sky" ? "Suche den Himmel …" : "Suche das Motiv …");
+    try {
+      const found = await findMasks(kind as "subject" | "sky" | "people", spotData, W, H, aiKey, useExtMask);
+      if (!found.length) return void toast(kind === "people" ? "Keine Personen gefunden" : kind === "sky" ? "Kein Himmel gefunden" : "Kein Motiv gefunden");
+      if (kind === "people") {
+        setPeople({ found, selected: found.map(() => true), into: op !== "new" && selMask ? { id: selMask, op: cop } : undefined });
+        return;
+      }
+      const { mw, mh } = maskSize(W, H);
+      const mid = await storeMask(union(found.map((f) => f.data)), mw, mh, rastersRef.current);
+      setRasterV((v) => v + 1);
+      putComp({ kind, op: cop, mask: mid }, op);
+    } catch (e) {
+      toast((e as Error).message, "error");
+    } finally {
+      setAiBusy(null);
+    }
+  };
+  /** people for removing: the big ones are probably the subject, so only the small ones start selected */
+  const findPeople = async () => {
+    if (!src || aiBusy) return;
+    setAiBusy("Suche Personen …");
+    try {
+      const found = await findMasks("people", spotData, W, H, aiKey, useExtMask);
+      if (!found.length) return void toast("Keine Personen gefunden");
+      const big = Math.max(...found.map((f) => f.area));
+      setPeople({ found, selected: found.map((f) => f.area < big * 0.5) });
+    } catch (e) {
+      toast((e as Error).message, "error");
+    } finally {
+      setAiBusy(null);
+    }
+  };
+  const removePeople = async () => {
+    if (!src || aiBusy || !people) return;
+    const list = people.found.filter((_, i) => people.selected[i]);
+    const { mw, mh } = maskSize(W, H);
+    const data = spotData();
+    const local = new Map(patches);
+    const added: Spot[] = [];
+    try {
+      for (const [n, f] of list.entries()) {
+        setAiBusy(list.length > 1 ? `KI entfernt Person ${n + 1} von ${list.length} …` : "KI entfernt die Person …");
+        const mask = new Uint8Array(W * H);
+        const [bx0, by0, bx1, by1] = f.box;
+        for (let y = Math.max(0, Math.floor(by0 * H) - 2); y < Math.min(H, Math.ceil(by1 * H) + 2); y++) {
+          const my = Math.min(mh - 1, Math.floor((y * mh) / H));
+          for (let x = Math.max(0, Math.floor(bx0 * W) - 2); x < Math.min(W, Math.ceil(bx1 * W) + 2); x++)
+            if (f.data[my * mw + Math.min(mw - 1, Math.floor((x * mw) / W))] > 0.3) mask[y * W + x] = 1;
+        }
+        const spot = await removeArea(data, W, H, mask, useExt ? { external: { prompt: "", kind: ext?.kind }, feather: brush.feather } : { mat: !!ai?.models?.includes("mat"), feather: brush.feather });
+        if (!spot) continue;
+        local.set(spot.patch!, await loadPatch(spot.patch!));
+        applySpots(data, W, H, [spot], local);
+        added.push(spot);
+      }
+      setPeople(null);
+    } catch (e) {
+      toast((e as Error).message, "error");
+    } finally {
+      if (added.length) {
+        setPatches(local);
+        commit(added.length > 1 ? `${added.length} Personen entfernt` : "Person entfernt", { ...rRef.current, spots: [...rRef.current.spots, ...added] });
+      }
+      if (useExt) void refetchExt();
+      setAiBusy(null);
+    }
+  };
+  const peopleRel = people ? people.found.map((f) => f.area / Math.max(...people.found.map((g) => g.area))) : [];
+  const peoplePick: PeoplePick | null = people && {
+    count: people.found.length,
+    selected: people.selected,
+    rel: peopleRel,
+    into: people.into?.id,
+    toggle: (i) => setPeople((p) => p && { ...p, selected: p.selected.map((v, k) => (k === i ? !v : v)) }),
+    setAll: (v) =>
+      setPeople(
+        (p) =>
+          p && {
+            ...p,
+            selected: v === "all" ? p.found.map(() => true) : v === "none" ? p.found.map(() => false) : v === "background" ? peopleRel.map((x) => x < 0.5) : v,
+          },
+      ),
+    onMask: async () => {
+      const chosen = people.found.filter((_, i) => people.selected[i]);
+      if (!chosen.length) return;
+      setAiBusy("Speichere die Auswahl …");
+      try {
+        const { mw, mh } = maskSize(W, H);
+        const mid = await storeMask(union(chosen.map((f) => f.data)), mw, mh, rastersRef.current);
+        setRasterV((v) => v + 1);
+        const nums = people.selected.flatMap((on, i) => (on ? [i + 1] : []));
+        const label = nums.length === people.found.length ? "" : nums.join(", ");
+        putComp({ kind: "people", op: people.into?.op ?? "add", mask: mid, ...(label ? { label } : {}) }, people.into ? people.into.op : "new", people.into?.id);
+        setPeople(null);
+      } catch (e) {
+        toast((e as Error).message, "error");
+      } finally {
+        setAiBusy(null);
+      }
+    },
+    onRemove: ai?.available || ext?.configured ? () => void removePeople() : undefined,
+    onClose: () => setPeople(null),
+  };
+  const maskSwitch = ai?.masks && ext?.hasFal && (
+    <div className="flex items-center gap-2">
+      <span className="text-subtle">Himmel/Personen</span>
+      <div className="flex gap-1 rounded-lg bg-surface-2 p-0.5">
+        {(["local", "ext"] as const).map((v) => (
+          <button key={v} onClick={() => setAiWhere(v)} className={cn("rounded-md px-2.5 py-1 font-semibold", aiWhere === v ? "bg-surface-3 text-fg" : "text-subtle")}>
+            {v === "local" ? "Lokal" : "fal.ai"}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+  const maskPanel = (
+    <MaskPanel
+      r={r}
+      set={setR}
+      commit={commit}
+      sel={selMask}
+      onSelect={(m) => {
+        setSelMask(m);
+        setSelComp(0);
+      }}
+      selComp={selComp}
+      onSelectComp={setSelComp}
+      kinds={maskKinds}
+      onAdd={(k, op) => void addMask(k, op)}
+      busy={aiBusy}
+      brush={mBrush}
+      setBrush={setMBrush}
+      show={maskShow}
+      setShow={(v) => {
+        localStorage.setItem("immerse.maskShow", v ? "1" : "0");
+        setMaskShow(v);
+      }}
+      people={peoplePick}
+      extSwitch={maskSwitch}
+    />
+  );
+  const maskBar = (
+    <div className="flex flex-wrap items-center gap-3 border-b border-line bg-surface/50 px-3 py-2 text-[12px]">
+      <span className="font-semibold">Masken</span>
+      <span className="text-subtle">
+        {people
+          ? "Personen antippen zum An-/Abwählen"
+          : curComp?.kind === "brush"
+            ? `Malen auf dem Foto${mBrush.erase ? " (Radieren)" : ""}`
+            : curComp?.kind === "linear" || curComp?.kind === "radial"
+              ? "Ziehen zeichnet neu, Punkte verschieben"
+              : r.masks.length
+                ? "Maske wählen oder neue anlegen"
+                : "Neue Maske rechts anlegen"}
+      </span>
+      <div className="flex-1" />
+      <Button size="sm" variant="primary" onClick={() => setTool("none")}>
+        Fertig
+      </Button>
+    </div>
+  );
+
   const aiHas = aiSel.strokes.length > 0 || !!aiSel.sam;
   const left = extLeft(ext);
   const aiBar = (
@@ -984,6 +1253,36 @@ export function Develop() {
                 : `${r.spots.length} Punkte · Klicken setzt einen Punkt, Quelle wird automatisch gewählt`}
         </span>
       )}
+      {(ai?.masks || ext?.hasFal) && (ai?.available || ext?.configured) && !people && (
+        <Button size="sm" variant="ghost" icon={<Users className="size-3.5" />} disabled={!!aiBusy} onClick={() => void findPeople()}>
+          Personen im Hintergrund
+        </Button>
+      )}
+      {people && peoplePick && (
+        <>
+          <span className="text-subtle">
+            {people.found.length} Personen · {people.selected.filter(Boolean).length} gewählt (antippen)
+          </span>
+          <Button size="sm" variant="ghost" onClick={() => peoplePick.setAll("background")}>
+            Nur Hintergrund
+          </Button>
+          <Button size="sm" variant="ghost" onClick={() => peoplePick.setAll("all")}>
+            Alle
+          </Button>
+          <Button
+            size="sm"
+            variant="primary"
+            icon={<Sparkles className="size-3.5" />}
+            disabled={!people.selected.some(Boolean) || !!aiBusy}
+            onClick={() => void removePeople()}
+          >
+            Mit KI entfernen ({people.selected.filter(Boolean).length})
+          </Button>
+          <Button size="sm" variant="ghost" disabled={!!aiBusy} onClick={() => setPeople(null)}>
+            Abbrechen
+          </Button>
+        </>
+      )}
       <div className="flex-1" />
       <Button size="sm" variant="primary" onClick={() => setTool("none")}>
         Fertig
@@ -1097,7 +1396,7 @@ export function Develop() {
   const lastPointer = useRef("mouse");
   const pickTool = (t: Tool) => {
     setTool(t);
-    if (layout !== "desktop") setPanel(t === "crop" || t === "heal" ? t : "edit");
+    if (layout !== "desktop") setPanel(t === "crop" || t === "heal" || t === "mask" ? t : "edit");
   };
   const viewMenu = (): MenuEntry[] | null => {
     // touch: press and hold shows the original, no menu
@@ -1157,6 +1456,7 @@ export function Develop() {
       "-",
       { label: "Freistellen & Ausrichten", icon: <Crop />, hint: "R", onClick: () => pickTool("crop") },
       { label: "Reparieren", icon: <Bandage />, hint: "Q", onClick: () => pickTool("heal") },
+      { label: "Masken", icon: <CircleDot />, hint: "K", onClick: () => pickTool("mask") },
       "-",
       {
         custom: (close) => (
@@ -1201,7 +1501,26 @@ export function Develop() {
         >
           <canvas ref={canvasRef} className="block h-full w-full shadow-[0_20px_60px_-20px_rgba(0,0,0,0.9)]" />
           {tool === "crop" && src && <CropOverlay geo={r.geo} W={W} H={H} onChange={(g) => setGeo(g)} onCommit={(g) => setGeo(g, "Freistellen")} />}
-          {tool === "heal" && brush.mode === "ai" && src && renRef.current && out && (
+          {(tool === "mask" || (tool === "heal" && people)) && src && renRef.current && out && (
+            <MaskOverlay
+              map={renRef.current.mapper(r)}
+              srcW={W}
+              srcH={H}
+              outW={out.w}
+              comp={tool === "mask" ? curComp : null}
+              brush={mBrush}
+              zoom={zv.s}
+              pan={zv}
+              layer={viewRef.current}
+              blocked={(t) => multiAt.current >= t}
+              people={people ? people.found.map((f, i) => ({ box: f.box, selected: people.selected[i] })) : null}
+              onPerson={(i) => peoplePick?.toggle(i)}
+              onChange={(c) => setR(withComp(c))}
+              onCommit={(label, c) => commit(label, withComp(c))}
+              onStroke={(st) => curComp && commit(st.erase ? "Radiert" : "Gemalt", withComp({ ...curComp, strokes: [...(curComp.strokes ?? []), st] }))}
+            />
+          )}
+          {tool === "heal" && !people && brush.mode === "ai" && src && renRef.current && out && (
             <AiOverlay
               map={renRef.current.mapper(r)}
               srcW={W}
@@ -1218,7 +1537,7 @@ export function Develop() {
               onTap={(x, y, add) => void aiTap(x, y, add)}
             />
           )}
-          {tool === "heal" && brush.mode !== "ai" && src && renRef.current && out && (
+          {tool === "heal" && !people && brush.mode !== "ai" && src && renRef.current && out && (
             <HealOverlay
               spots={r.spots}
               selected={selSpot}
@@ -1354,9 +1673,9 @@ export function Develop() {
   function touchLayout() {
     const phone = layout === "phone";
     const choose = (p: Panel) => {
-      const next = panel === p && !(phone && (p === "crop" || p === "heal")) ? (phone ? null : p === "edit" ? null : "edit") : p;
+      const next = panel === p && !(phone && (p === "crop" || p === "heal" || p === "mask")) ? (phone ? null : p === "edit" ? null : "edit") : p;
       setPanel(next);
-      setTool(next === "crop" ? "crop" : next === "heal" ? "heal" : "none");
+      setTool(next === "crop" ? "crop" : next === "heal" ? "heal" : next === "mask" ? "mask" : "none");
     };
     const histogram = (
       <div className="px-4 pt-3 pb-2">
@@ -1446,6 +1765,8 @@ export function Develop() {
           return cropBar;
         case "heal":
           return healBar;
+        case "mask":
+          return maskPanel;
         case "edit":
           return (
             <>
@@ -1538,6 +1859,7 @@ export function Develop() {
         ["presets", "Presets", <Layers key="p" className="size-[22px]" />],
         ["crop", "Freistellen", <Crop key="c" className="size-[22px]" />],
         ["heal", "Reparieren", <Bandage key="h" className="size-[22px]" />],
+        ["mask", "Masken", <CircleDot key="k" className="size-[22px]" />],
         ["history", "Verlauf", <History key="hi" className="size-[22px]" />],
         ["more", "Finalisieren", <Send key="m" className="size-[22px]" />],
       ];
@@ -1600,6 +1922,7 @@ export function Develop() {
       ["presets", "Presets", <Layers key="p" className="size-[22px]" />],
       ["crop", "Freistellen", <Crop key="c" className="size-[22px]" />],
       ["heal", "Reparieren", <Bandage key="h" className="size-[22px]" />],
+      ["mask", "Masken", <CircleDot key="k" className="size-[22px]" />],
       ["history", "Verlauf", <History key="hi" className="size-[22px]" />],
       ["more", "Finalisieren", <Send key="m" className="size-[22px]" />],
     ];
@@ -1715,6 +2038,9 @@ export function Develop() {
             <IconButton title="Bereichsreparatur (Q)" active={tool === "heal"} onClick={() => setTool(tool === "heal" ? "none" : "heal")}>
               <Bandage className="size-4" />
             </IconButton>
+            <IconButton title="Masken (K)" active={tool === "mask"} onClick={() => setTool(tool === "mask" ? "none" : "mask")}>
+              <CircleDot className="size-4" />
+            </IconButton>
             <div className="mx-1 h-5 w-px bg-line" />
             <IconButton title="Vorher/Nachher (\)" active={before} onClick={() => setBefore(!before)}>
               <SplitSquareHorizontal className="size-4" />
@@ -1740,11 +2066,13 @@ export function Develop() {
 
           {tool === "heal" && healBar}
 
+          {tool === "mask" && maskBar}
+
           {viewArea}
         </div>
 
         {/* right panel */}
-        <aside className="scroll-thin w-80 shrink-0 overflow-y-auto border-l border-line bg-surface/40">{editPanel}</aside>
+        <aside className="scroll-thin w-80 shrink-0 overflow-y-auto border-l border-line bg-surface/40">{tool === "mask" ? maskPanel : editPanel}</aside>
       </div>
       <Filmstrip />
     </div>

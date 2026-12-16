@@ -12,7 +12,7 @@ import { db, getSettings, saveSettings, type Settings } from "./db.js";
 import { cacheUsage, developed, type DevelopSize } from "./develop.js";
 import { enqueue, listJobs } from "./finalize.js";
 import { aiRoutes } from "./ai.js";
-import { externalRoutes } from "./external.js";
+import { externalMaskRoutes, externalRoutes } from "./external.js";
 import { lensRoutes } from "./lens.js";
 import { libraryRoutes } from "./library.js";
 import { cullRoutes, marksMap, type Marks } from "./cull.js";
@@ -36,6 +36,7 @@ libraryRoutes(app);
 aiRoutes(app);
 lensRoutes(app);
 externalRoutes(app);
+externalMaskRoutes(app);
 cullRoutes(app);
 app.use("/api/recipes*", compress());
 app.use("/api/assets/search", compress());
@@ -264,7 +265,7 @@ app.get("/api/assets/:id/source", async (c) => {
 
 // ---- Recipes --------------------------------------------------------------------------
 
-const GROUPS = ["wb", "basic", "curve", "hsl", "detail", "lens", "effects", "geo", "spots"] as const;
+const GROUPS = ["wb", "basic", "curve", "hsl", "detail", "lens", "effects", "geo", "spots", "masks"] as const;
 
 function readRecipe(id: string): Record<string, unknown> | null {
   const row = db.prepare("SELECT recipe FROM recipes WHERE user_id = ? AND asset_id = ?").get(uid(), id) as { recipe: string } | undefined;

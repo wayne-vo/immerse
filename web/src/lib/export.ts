@@ -5,6 +5,8 @@
 import { loadPatches } from "./ai";
 import { api, lensFor, type Job } from "./api";
 import { applySpots } from "./engine/heal";
+import { activeMasks, maskLayer, maskSize } from "./engine/mask";
+import { loadMaskRasters } from "./masks";
 import { full, type Recipe } from "./engine/recipe";
 import { Renderer } from "./engine/renderer";
 import { loadSource } from "./engine/source";
@@ -24,6 +26,13 @@ export async function renderJpeg(id: string, recipe: Recipe | null, quality: num
   const ren = new Renderer(canvas);
   try {
     ren.setSource(src, data);
+    const ms = activeMasks(r);
+    if (ms.length) {
+      onStep?.("Masken");
+      const rasters = await loadMaskRasters(r, src.w, src.h);
+      const { mw, mh } = maskSize(src.w, src.h);
+      ren.setMasks(mw, mh, ms.map((m, i) => ({ key: String(i), data: () => maskLayer(m, mw, mh, rasters) })));
+    }
     if (r.lens.profile) ren.setLens((await lensFor(id, r.lens.name)).profile);
     const { w, h } = ren.outputSize(r);
     ren.render(r, { width: w, height: h, fullLong: Math.max(src.w, src.h) });
