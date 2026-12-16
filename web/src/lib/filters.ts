@@ -23,13 +23,20 @@ export const filtersActive = (f: Filters) =>
 
 // ---- Series (bursts) ------------------------------------------------------------------------
 
-/** Photos of the same camera taken at most this far apart belong to one series … */
-const SERIES_GAP_MS = 3000;
 /**
- * … unless their pictures differ more than this (sigDistance): a new pose or framing, or b/w against colour,
- * starts a new series. Handheld bursts stay below ~0.2, unrelated pictures and b/w vs colour reach 1.
+ * Series: photos of the same camera taken one after another of the same subject.
+ *  - up to SERIES_BURST_MS apart they belong together unless the pictures clearly differ (SERIES_SPLIT_BURST:
+ *    a new subject, b/w against colour);
+ *  - up to SERIES_GAP_MS apart only when both pictures are measured and look alike (SERIES_SPLIT), and the
+ *    photo also still resembles the first one of the series (SERIES_DRIFT), so a whole session of similar
+ *    shots does not become one long series.
+ * sigDistance: handheld bursts ~0.1–0.25, a moving person ~0.3, unrelated pictures and b/w vs colour ≥ 1.
  */
-const SERIES_SPLIT = 0.3;
+const SERIES_BURST_MS = 3000;
+const SERIES_GAP_MS = 30_000;
+const SERIES_SPLIT_BURST = 0.6;
+const SERIES_SPLIT = 0.4;
+const SERIES_DRIFT = 0.55;
 
 export interface SeriesInfo {
   /** Id of the series (its first photo). */
@@ -67,15 +74,18 @@ export function seriesMap(assets: LibAsset[]): Map<string, SeriesInfo> {
     }
     run = [];
   };
-  for (const x of sorted) {
+  const belongs = (x: (typeof sorted)[number]) => {
     const prev = run[run.length - 1];
-    if (
-      prev &&
-      (x.t - prev.t > SERIES_GAP_MS ||
-        (x.a.camera ?? "") !== (prev.a.camera ?? "") ||
-        (x.a.sig && prev.a.sig && sigDistance(x.a.sig, prev.a.sig) > SERIES_SPLIT))
-    )
-      close();
+    if (!prev || (x.a.camera ?? "") !== (prev.a.camera ?? "")) return false;
+    const dt = x.t - prev.t;
+    const d = x.a.sig && prev.a.sig ? sigDistance(x.a.sig, prev.a.sig) : null;
+    if (dt <= SERIES_BURST_MS) return d === null || d <= SERIES_SPLIT_BURST;
+    if (dt > SERIES_GAP_MS || d === null || d > SERIES_SPLIT) return false;
+    const first = run[0].a.sig;
+    return !first || sigDistance(x.a.sig!, first) <= SERIES_DRIFT;
+  };
+  for (const x of sorted) {
+    if (run.length && !belongs(x)) close();
     run.push(x);
   }
   close();

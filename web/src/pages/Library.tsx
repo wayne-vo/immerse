@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import {
   Calendar,
   ChevronRight,
@@ -516,7 +516,6 @@ function Chip({ active, onClick, title, children }: { active: boolean; onClick: 
 
 /** Filter bar: flags, stars, edited, camera, series and focus. */
 function FilterBar() {
-  const qc = useQueryClient();
   const f = useApp((s) => s.filters);
   const all = useApp((s) => s.assets);
   const shown = useApp(visibleAssets).length;
@@ -627,11 +626,7 @@ function FilterBar() {
               onClick={async () => {
                 setBusy(true);
                 try {
-                  const n = await trashRejected();
-                  toast(`${n} Fotos in den Immich-Papierkorb verschoben`, "success");
-                  void qc.invalidateQueries({ queryKey: ["months"] });
-                  void qc.invalidateQueries({ queryKey: ["albums"] });
-                  setTrashOpen(false);
+                  if (await trashRejected()) setTrashOpen(false);
                 } catch (e) {
                   toast((e as Error).message, "error");
                 } finally {

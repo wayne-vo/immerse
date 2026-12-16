@@ -167,7 +167,7 @@ function flush() {
 }
 
 function pump() {
-  while (running < 2 && queue.length) {
+  while (running < 4 && queue.length) {
     const id = queue.shift()!;
     running++;
     void measureOne(id)

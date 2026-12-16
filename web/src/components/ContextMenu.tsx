@@ -2,10 +2,11 @@
  * Context menu for photos (right click, or press and hold on the iPad/iPhone) instead of the browser's
  * "save image / share / copy" menu. Used by the grid, filmstrip, loupe, compare and the series overview.
  */
-import { ArchiveRestore, CheckSquare, ClipboardCopy, ClipboardPaste, Columns2, ExternalLink, Flag, FlagOff, Info, Layers, Maximize, RotateCcw, Send, SlidersHorizontal, Undo2 } from "lucide-react";
+import { ArchiveRestore, BookMinus, BookPlus, CheckSquare, Heart, HeartOff, Trash2, ClipboardCopy, ClipboardPaste, Columns2, ExternalLink, Flag, FlagOff, Info, Layers, Maximize, RotateCcw, Send, SlidersHorizontal, Undo2 } from "lucide-react";
 import { api, type AssetInfo } from "../lib/api";
 import { copySettings, DEFAULT_COPY_GROUPS, fetchRecipes, pasteSettings, resetMany } from "../lib/actions";
-import { openCompare, openLoupe, openSeries, restorePhotos, setFlag, setRating } from "../lib/cull";
+import { openCompare, openLoupe, openSeries, removeFromAlbum, restorePhotos, setFavorite, setFlag, setRating, trashPhotos } from "../lib/cull";
+import { openAddToAlbum } from "./Albums";
 import { seriesMap } from "../lib/filters";
 import { getState, setState, visibleAssets } from "../lib/store";
 import { Stars } from "./Cull";
@@ -54,6 +55,7 @@ export function photoEntries(id: string): MenuEntry[] {
   const series = seriesMap(s.assets).get(id);
   const rating = sel.every((x) => (x.rating ?? 0) === (a.rating ?? 0)) ? (a.rating ?? 0) : 0;
   const flag = sel.every((x) => x.flag === a.flag) ? a.flag : 0;
+  const fav = sel.every((x) => x.favorite);
   const inDevelop = s.module === "develop" && s.view === "grid";
   if (s.scope.kind === "trash")
     return [
@@ -85,6 +87,9 @@ export function photoEntries(id: string): MenuEntry[] {
     flag !== 1 && { label: "Markieren", icon: <Flag />, hint: "M", onClick: () => setFlag(ids, 1) },
     flag !== -1 && { label: "Ablehnen", icon: <FlagOff />, hint: "X", onClick: () => setFlag(ids, -1) },
     (flag !== 0 || many) && { label: "Markierung aufheben", icon: <Undo2 />, hint: "U", onClick: () => setFlag(ids, 0) },
+    fav
+      ? { label: "Kein Favorit", icon: <HeartOff />, hint: "F", onClick: () => setFavorite(ids, false) }
+      : { label: "Favorit", icon: <Heart />, hint: "F", onClick: () => setFavorite(ids, true) },
     "-",
     !many && !inDevelop && {
       label: "Entwickeln",
@@ -94,6 +99,14 @@ export function photoEntries(id: string): MenuEntry[] {
     },
     s.view !== "loupe" && { label: "Sichten (Vollbild)", icon: <Maximize />, hint: "E", onClick: () => openLoupe(a.id) },
     series && s.view !== "series" && { label: `Serie anzeigen (${series.ids.length} Fotos)`, icon: <Layers />, onClick: () => openSeries(series.ids, a.id) },
+    series &&
+      !many &&
+      s.view === "grid" &&
+      s.module === "library" && {
+        label: "Ganze Serie auswählen",
+        icon: <CheckSquare />,
+        onClick: () => setState({ selection: [...series.ids], current: a.id, anchor: a.id }),
+      },
     many && ids.length <= 4 && { label: "Vergleichen", icon: <Columns2 />, hint: "C", onClick: () => openCompare(ids) },
     s.view === "grid" &&
       !many &&
@@ -132,8 +145,26 @@ export function photoEntries(id: string): MenuEntry[] {
       icon: <Send />,
       onClick: () => openFinalize(ids),
     },
+    {
+      label: many ? `Zu Album hinzufügen (${ids.length}) …` : "Zu Album hinzufügen …",
+      icon: <BookPlus />,
+      onClick: () => openAddToAlbum(ids),
+    },
+    s.scope.kind === "album" && {
+      label: many ? `Aus Album entfernen (${ids.length})` : "Aus Album entfernen",
+      icon: <BookMinus />,
+      onClick: () => removeFromAlbum(ids),
+    },
     !many && infoEntry(a.id),
     !many && openInImmich(a.id),
+    "-",
+    {
+      label: many ? `In den Papierkorb (${ids.length})` : "In den Papierkorb",
+      icon: <Trash2 />,
+      hint: "⌫",
+      danger: true,
+      onClick: () => trashPhotos(ids),
+    },
   ];
 }
 

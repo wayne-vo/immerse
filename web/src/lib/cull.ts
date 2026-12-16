@@ -17,26 +17,36 @@ export function cullTargets(): string[] {
 
 // ---- Undo -----------------------------------------------------------------------------------
 
-type UndoStep = { label: string; field: "flag" | "rating"; old: Map<string, number> };
+type UndoStep = { label: string; revert: () => Promise<void> };
 const undoStack: UndoStep[] = [];
 
-function remember(label: string, field: "flag" | "rating", ids: string[]) {
-  const set = new Set(ids);
-  const old = new Map(getState().assets.filter((a) => set.has(a.id)).map((a) => [a.id, field === "flag" ? a.flag : (a.rating ?? 0)]));
-  undoStack.push({ label, field, old });
+function pushUndo(step: UndoStep) {
+  undoStack.push(step);
   if (undoStack.length > 50) undoStack.shift();
 }
 
-/** Takes back the last rating or flag change (also a whole "Serien vorsortieren"). */
+/** Remembers the current flag or rating of these photos, so `undo()` can put it back. */
+function remember(label: string, field: "flag" | "rating", ids: string[]) {
+  const set = new Set(ids);
+  const old = new Map(getState().assets.filter((a) => set.has(a.id)).map((a) => [a.id, field === "flag" ? a.flag : (a.rating ?? 0)]));
+  pushUndo({
+    label,
+    revert: async () => {
+      const byValue = new Map<number, string[]>();
+      for (const [id, v] of old) byValue.set(v, [...(byValue.get(v) ?? []), id]);
+      for (const [v, ids] of byValue) patch(ids, field === "flag" ? { flag: v } : { rating: v });
+      for (const [v, ids] of byValue)
+        await api(field === "flag" ? "/api/assets/flag" : "/api/assets/rating", { method: "PUT", json: field === "flag" ? { ids, flag: v } : { ids, rating: v } });
+    },
+  });
+}
+
+/** Takes back the last rating, flag, favorite or trash step (also a whole "Serien vorsortieren"). */
 export async function undo() {
   const step = undoStack.pop();
   if (!step) return toast("Nichts rückgängig zu machen");
-  const byValue = new Map<number, string[]>();
-  for (const [id, v] of step.old) byValue.set(v, [...(byValue.get(v) ?? []), id]);
-  for (const [v, ids] of byValue) patch(ids, step.field === "flag" ? { flag: v } : { rating: v });
   try {
-    for (const [v, ids] of byValue)
-      await api(step.field === "flag" ? "/api/assets/flag" : "/api/assets/rating", { method: "PUT", json: step.field === "flag" ? { ids, flag: v } : { ids, rating: v } });
+    await step.revert();
     toast(`Rückgängig: ${step.label}`);
   } catch (err) {
     toast(`Rückgängig fehlgeschlagen: ${(err as Error).message}`, "error");
@@ -166,13 +176,119 @@ export async function trashRejected() {
     .assets.filter((a) => a.flag === -1)
     .map((a) => a.id);
   if (!ids.length) return 0;
-  await api("/api/assets/trash", { method: "POST", json: { ids } });
-  dropAssets(ids);
-  void qc.invalidateQueries({ queryKey: ["trash"] });
-  return ids.length;
+  return (await trashPhotos(ids, false)) ? ids.length : 0;
 }
 
 /** Restores photos from the Immich trash (they reappear in the timeline and their albums). */
+const plural = (n: number, one: string, many: string) => (n === 1 ? one : `${n} ${many}`);
+
+/** Reloads every loaded photo list (the photos of an undone trash step come back in their places). */
+function reloadLists() {
+  void qc.invalidateQueries({ queryKey: ["assets"] });
+  void qc.invalidateQueries({ queryKey: ["months"] });
+  void qc.invalidateQueries({ queryKey: ["albums"] });
+  void qc.invalidateQueries({ queryKey: ["trash"] });
+}
+
+/**
+ * Moves photos to the Immich trash (from the context menu or the Delete key). Restorable there and with
+ * "Rückgängig"; from 10 photos on it asks first.
+ */
+export async function trashPhotos(ids: string[], ask = true) {
+  if (!ids.length || getState().scope.kind === "trash") return false;
+  if (ask && ids.length >= 10 && !confirm(`${ids.length} Fotos in den Papierkorb verschieben?`)) return;
+  try {
+    await api("/api/assets/trash", { method: "POST", json: { ids } });
+  } catch (err) {
+    toast(`Papierkorb fehlgeschlagen: ${(err as Error).message}`, "error");
+    return false;
+  }
+  dropAssets(ids);
+  const s = getState();
+  if (s.view !== "grid" && !visibleAssets(s).length) setState({ view: s.back });
+  const label = plural(ids.length, "Foto im Papierkorb", "Fotos im Papierkorb");
+  pushUndo({
+    label,
+    revert: async () => {
+      await api("/api/assets/restore", { method: "POST", json: { ids } });
+      reloadLists();
+    },
+  });
+  toast(label, "info", undoAction);
+  // other lists drop them when shown next; the current one is already up to date
+  void qc.invalidateQueries({ queryKey: ["assets"], refetchType: "none" });
+  void qc.invalidateQueries({ queryKey: ["months"] });
+  void qc.invalidateQueries({ queryKey: ["albums"] });
+  void qc.invalidateQueries({ queryKey: ["trash"] });
+  return true;
+}
+
+/** Favorite on/off (stored in Immich), with undo. */
+export async function setFavorite(ids: string[], favorite: boolean) {
+  if (!ids.length) return;
+  const set = new Set(ids);
+  const old = new Map(getState().assets.filter((a) => set.has(a.id)).map((a) => [a.id, a.favorite]));
+  patch(ids, { favorite });
+  const save = (list: string[], v: boolean) => api("/api/assets/favorite", { method: "PUT", json: { ids: list, favorite: v } });
+  pushUndo({
+    label: favorite ? "Favorit" : "Kein Favorit",
+    revert: async () => {
+      const on = [...old].filter(([, v]) => v).map(([id]) => id);
+      const off = [...old].filter(([, v]) => !v).map(([id]) => id);
+      patch(on, { favorite: true });
+      patch(off, { favorite: false });
+      if (on.length) await save(on, true);
+      if (off.length) await save(off, false);
+    },
+  });
+  if (ids.length > 1) toast(`${ids.length} Fotos: ${favorite ? "Favorit" : "kein Favorit"}`, "info", undoAction);
+  try {
+    await save(ids, favorite);
+    void qc.invalidateQueries({ predicate: (q) => q.queryKey[0] === "assets" && (q.queryKey[1] as { kind?: string })?.kind === "favorites", refetchType: "none" });
+  } catch (err) {
+    for (const [id, v] of old) patch([id], { favorite: v });
+    toast(`Favorit nicht gespeichert: ${(err as Error).message}`, "error");
+  }
+}
+
+/** Adds photos to an album, or to a new one (name given). Returns the album name. */
+export async function addToAlbum(ids: string[], album: { id: string; name: string } | { newName: string }) {
+  let name: string;
+  if ("newName" in album) {
+    const a = await api<{ id: string; name: string }>("/api/albums", { method: "POST", json: { name: album.newName, assetIds: ids } });
+    name = a.name;
+  } else {
+    await api(`/api/albums/${album.id}/assets`, { method: "PUT", json: { assetIds: ids } });
+    name = album.name;
+  }
+  void qc.invalidateQueries({ queryKey: ["albums"] });
+  void qc.invalidateQueries({ predicate: (q) => q.queryKey[0] === "assets" && (q.queryKey[1] as { kind?: string })?.kind === "album", refetchType: "none" });
+  toast(`${plural(ids.length, "1 Foto", "Fotos")} zu „${name}“ hinzugefügt`, "success");
+  return name;
+}
+
+/** Takes photos out of the album that is shown (they stay in the library), with undo. */
+export async function removeFromAlbum(ids: string[]) {
+  const scope = getState().scope;
+  if (scope.kind !== "album" || !ids.length) return;
+  try {
+    await api(`/api/albums/${scope.id}/assets`, { method: "DELETE", json: { assetIds: ids } });
+  } catch (err) {
+    return toast(`Entfernen fehlgeschlagen: ${(err as Error).message}`, "error");
+  }
+  dropAssets(ids);
+  const label = `${plural(ids.length, "1 Foto", "Fotos")} aus „${scope.name}“ entfernt`;
+  pushUndo({
+    label,
+    revert: async () => {
+      await api(`/api/albums/${scope.id}/assets`, { method: "PUT", json: { assetIds: ids } });
+      reloadLists();
+    },
+  });
+  toast(label, "info", undoAction);
+  void qc.invalidateQueries({ queryKey: ["albums"] });
+}
+
 export async function restorePhotos(ids: string[]) {
   if (!ids.length) return;
   try {

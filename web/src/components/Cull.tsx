@@ -2,12 +2,12 @@
  * Culling: loupe (one photo, full screen, keys or swipes), compare (2–4 photos side by side with a shared
  * zoom), the rating controls and the global rating keys (P/X/U, 0–5).
  */
-import { useEffect, useMemo, useRef, useState } from "react";
-import { ChevronLeft, ChevronRight, Columns2, Crosshair, Flag, FlagOff, Layers, Star, Undo2, X, ZoomIn, ZoomOut } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { ChevronLeft, ChevronRight, Columns2, Crosshair, Flag, FlagOff, Layers, Loader2, Star, Undo2, X, ZoomIn, ZoomOut } from "lucide-react";
 import { type LibAsset } from "../lib/api";
-import { cullTargets, openCompare, openLoupe, openSeries, setFlag, setRating, sortSeries, undo, undoAction } from "../lib/cull";
+import { cullTargets, openCompare, openLoupe, openSeries, setFavorite, setFlag, setRating, sortSeries, trashPhotos, undo, undoAction } from "../lib/cull";
 import { isBlurry, seriesMap, type SeriesInfo } from "../lib/filters";
-import { measure } from "../lib/sharpness";
+import { measure, onSharpProgress, sharpProgress } from "../lib/sharpness";
 import { getState, setState, useApp, visibleAssets } from "../lib/store";
 import { useLayout } from "../lib/layout";
 import { cn, IconButton, toast, Toggle } from "./ui";
@@ -126,6 +126,11 @@ export function useCullKeys() {
         e.preventDefault();
         return void undo();
       }
+      // ⌘⌫ (as in the file manager) moves to the trash as well
+      if ((e.metaKey || e.ctrlKey) && e.key === "Backspace" && getState().module === "library") {
+        e.preventDefault();
+        return void trashPhotos(cullTargets());
+      }
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const s = getState();
       const mods = { shiftKey: e.shiftKey, capsLock: e.getModifierState?.("CapsLock") };
@@ -140,6 +145,15 @@ export function useCullKeys() {
       if (k === "x") return void setFlag(cullTargets(), -1, mods);
       if (k === "u") return void setFlag(cullTargets(), 0, mods);
       if (s.module !== "library") return;
+      if (e.key === "Delete" || e.key === "Backspace") {
+        e.preventDefault();
+        return void trashPhotos(cullTargets());
+      }
+      if (k === "f" && s.scope.kind !== "trash") {
+        const ids = cullTargets();
+        const on = !s.assets.filter((a) => ids.includes(a.id)).every((a) => a.favorite);
+        return void setFavorite(ids, on);
+      }
       if (k === "e" && (s.view === "grid" || s.view === "series") && s.current) return openLoupe();
       if (k === "c" && s.view !== "compare") {
         const ids = s.selection.length >= 2 ? s.selection : [];
@@ -650,10 +664,17 @@ function SeriesReview() {
     return out;
   }, [all, map]);
   const [onlyOpen, setOnlyOpen] = useState(false);
-  useEffect(() => measure(list.flatMap((s) => s.ids), true), [list]);
+  // Series longer than a quick burst are only found by comparing the pictures, so every photo of the
+  // scope is measured (series members first); the list grows while that runs.
+  const progress = useSyncExternalStore(onSharpProgress, sharpProgress);
+  useEffect(() => {
+    measure(list.flatMap((s) => s.ids), true);
+    measure(all.map((a) => a.id));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [all.length]);
   const shown = onlyOpen ? list.filter((s) => s.ids.some((id) => byId.get(id)?.flag === 0)) : list;
   const sortAll = async () => {
-    if (list.some((s) => !s.best)) return toast("Serien werden noch auf Schärfe geprüft …");
+    if (progress.left > 0 || list.some((s) => !s.best)) return toast("Bildvergleich läuft noch – danach sind alle Serien vollständig");
     const r = await sortSeries();
     if (r.rejected) toast(`${r.series} Serien: Schärfstes markiert, ${r.rejected} abgelehnt`, "success", undoAction);
     else toast("Keine Serie mit unmarkierten Fotos");
@@ -686,8 +707,24 @@ function SeriesReview() {
           {layout === "phone" ? "Vorsortieren" : "Alle vorsortieren"}
         </button>
       </TopBar>
+      {progress.left > 0 && (
+        <div className="flex shrink-0 items-center gap-2 border-b border-line bg-surface/60 px-3 py-1.5 text-[12px] text-muted touch:px-4 touch:text-[13.5px]">
+          <Loader2 className="size-3.5 animate-spin" />
+          <span className="tabular-nums">
+            Bildvergleich {progress.done}/{progress.done + progress.left}
+          </span>
+          <span className="text-subtle">– Serien werden noch ergänzt</span>
+          <span className="ml-auto h-1 w-32 overflow-hidden rounded-full bg-surface-3">
+            <span className="block h-full bg-accent" style={{ width: `${(100 * progress.done) / Math.max(1, progress.done + progress.left)}%` }} />
+          </span>
+        </div>
+      )}
       <div className="scroll-thin min-h-0 flex-1 overflow-y-auto">
-        {!shown.length && <p className="p-6 text-center text-muted">{list.length ? "Alle Serien sind markiert." : "Keine Serien gefunden."}</p>}
+        {!shown.length && (
+          <p className="p-6 text-center text-muted">
+            {list.length ? "Alle Serien sind markiert." : progress.left > 0 ? "Suche Serien …" : "Keine Serien gefunden."}
+          </p>
+        )}
         {shown.map((ser, n) => {
           const first = byId.get(ser.ids[0]);
           return (
