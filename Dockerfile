@@ -18,7 +18,7 @@ ENV NODE_ENV=production \
     PORT=3000
 WORKDIR /app
 # libraw-tools: dcraw_emu develops RAW files (demosaic, camera colour matrix) into linear 16-bit RGB.
-# exiftool: copies the metadata of the original into the finished JPEG.
+# exiftool: copies the metadata of the original into the finished JPEG and reads the shooting data (photo info).
 RUN apk add --no-cache libraw-tools exiftool
 COPY package.json package-lock.json ./
 COPY server/package.json server/

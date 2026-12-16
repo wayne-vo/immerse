@@ -49,7 +49,8 @@
   linear, radial, brush, subject, sky, people) mit Hinzufügen/Abziehen/Schnitt und Umkehren, eigene Regler (`MaskAdj`)
   + Stärke, max. `MAX_MASKS` 16. `lib/engine/mask.ts` rastert jede Maske auf der CPU in festen `MASK_EDGE` 2048 px
   (Quellkoordinaten) → Vorschau = Export; Renderer als R8-Texture-Array, Regler werden pro Pixel zu den globalen
-  addiert (Pass 1 Ton/Farbe, Pass 2 Schärfen/Rauschen). KI-Teile speichern ein Graustufen-PNG über `/api/patches`
+  addiert (Pass 1 Ton/Farbe, Pass 2 Schärfen/Rauschen). Schärfen je Maske mit eigenem Betrag/Radius/Details
+  (`sharpness`, `sharpRadius`, `sharpDetail`): positiver Betrag = eigene Unschärfemaske, negativer = weniger globales Schärfen. KI-Teile speichern ein Graustufen-PNG über `/api/patches`
   (`lib/masks.ts`, Kanten per Guided Filter ans Foto angepasst). Erkennung lokal: `iopaint/segment.py` (Port 8081 im
   KI-Container, `SEGMENT_URL`): Motiv = ISNet (ONNX), Himmel/Personen = Mask2Former (COCO panoptisch), Modelle nach
   3 min Leerlauf entladen. Optional fal.ai SAM 3 (`/api/ext/masks`, Himmel/Personen, Schalter Lokal/fal.ai).
@@ -122,6 +123,10 @@
   Zurücksetzen/Wert eingeben; Textfelder eigenes Ausschneiden/Kopieren/Einfügen, `data-copy` für Codes.
   `html` ist `user-select: none` + `-webkit-touch-callout: none` (Textfelder ausgenommen). Neue Bereiche: Menü
   nur, wenn es etwas Sinnvolles bietet, sonst passiert nichts.
+- Aufnahmedaten (`components/PhotoInfo.tsx`, Server `meta.ts`): schwebende Karte, Taste I, Info-Knopf in Entwickeln/Lupe,
+  Kontextmenü „Aufnahmedaten“; folgt dem aktuellen Foto. `GET /api/assets/:id/meta` = Immich-EXIF + exiftool (`-lang de`)
+  auf dem ersten MB des Originals (Range-Anfrage, oder Cache-Datei) für Programm, Messung, Blitz, WB, KB-Äquivalent,
+  Seriennummern; Ergebnis im Speicher gecacht. Ohne exiftool nur die Immich-Daten.
 - Immich-API: Version 3.x (`/api/search/metadata`, `/api/timeline/buckets`, Upload `POST /api/assets`
   ohne deviceId/deviceAssetId, Papierkorb `DELETE /api/assets {force:false}`).
 - Testen ohne echtes Immich: kleine Nachbildung der benutzten Endpunkte + Playwright mit
