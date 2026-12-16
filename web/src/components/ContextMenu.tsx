@@ -13,7 +13,7 @@ import { openFinalize } from "./dialogs";
 import { toast } from "./ui";
 import { openMenu, useLongPress, type MenuEntry } from "./Menu";
 
-/** Opens the menu for a photo. A photo outside the selection becomes the selection (like Lightroom). */
+/** Opens the menu for a photo. A photo outside the selection becomes the selection. */
 export function openPhotoMenu(id: string, x: number, y: number, extra?: MenuEntry[]) {
   const s = getState();
   if (!s.selection.includes(id)) setState({ selection: [id], current: id, anchor: id });

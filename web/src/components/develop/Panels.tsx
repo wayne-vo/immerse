@@ -18,7 +18,7 @@ export interface EditApi {
 
 type BasicKey = keyof Full["basic"];
 
-/** Context menu of a panel section: reset its groups (like Lightroom's double click on the panel name). */
+/** Context menu of a panel section: reset its groups . */
 function resetMenu({ r, commit }: EditApi, title: string, groups: (keyof Full)[]) {
   return (): MenuEntry[] => {
     const changed = groups.some((g) => JSON.stringify(r[g]) !== JSON.stringify(DEF[g]));
@@ -276,7 +276,7 @@ export function EffectsPanel({ r, set, commit, bare }: EditApi) {
   );
 }
 
-// ---- Lightroom-mobile grouping (touch layouts): Licht · Farbe · Effekte · Details ----------------
+// ---- Mobile grouping (touch layouts): Licht · Farbe · Effekte · Details ----------------
 
 function useBasicSlider({ r, set, commit }: EditApi) {
   return (k: BasicKey, label: string, min: number, max: number, step = 1) => (

@@ -9,7 +9,7 @@ import { SecuritySettings } from "./Security";
 import { extLeft, extStatus } from "../lib/ai";
 import { useApp } from "../lib/store";
 
-/** Lightroom's "Einstellungen kopieren/synchronisieren" dialog: pick the groups. */
+/** "Einstellungen kopieren/synchronisieren" dialog: pick the groups. */
 export function GroupDialog({
   open,
   title,

@@ -1,12 +1,14 @@
 # Immerse – Hinweise für Claude
 
 - Sprache der Oberfläche und Doku: Deutsch. Code-Kommentare Englisch.
-- Design: Layout wie Lightroom Classic (Dark), Bausteine wie Intersphere (`web/src/index.css`, `components/ui.tsx`),
+- Keine Produkt- oder Markennamen anderer Foto-Software (Vorbilder, Hersteller)
+  in Code, Kommentaren, Doku, Commits, PRs oder Releases. Funktionen neutral beschreiben.
+- Design: klassisches Desktop-Editor-Layout (Dark: Panels links/rechts, Filmstreifen), Bausteine wie Intersphere (`web/src/index.css`, `components/ui.tsx`),
   Farben aber farblos schwarz/grau (kein Lila, Akzent = hellgrau). Immer dunkel, Foto-Fläche neutral (`--canvas`).
-- Drei Layouts über `useLayout()` (`web/src/lib/layout.ts`): desktop, tablet (Touch/iPad, Werkzeugleiste rechts wie
-  Lightroom fürs iPad) und phone (Schublade + untere Werkzeugleiste). Touch-Größen per Tailwind-Variante `touch:`
+- Drei Layouts über `useLayout()` (`web/src/lib/layout.ts`): desktop, tablet (Touch/iPad, Werkzeugleiste rechts)
+  und phone (Schublade + untere Werkzeugleiste). Touch-Größen per Tailwind-Variante `touch:`
   (pointer: coarse); Änderungen an Reglern/Panels in allen drei Layouts prüfen (Playwright „iPad Pro 11 landscape“,
-  „iPhone 15 Pro“). Telefon im Entwickeln wie Lightroom Mobile: feste untere Leiste (Bearbeiten, Presets, Freistellen,
+  „iPhone 15 Pro“). Telefon im Entwickeln: feste untere Leiste (Bearbeiten, Presets, Freistellen,
   Reparieren, Verlauf, Finalisieren); „Bearbeiten“ zeigt darüber eine Kategorie-Zeile (Auto, Licht, Farbe, Effekte, Details,
   Optik) und die Regler nur einer Kategorie (`phoneCat`, aktive nochmal antippen = einklappen).
 - Zoom im Entwickeln: CSS-Transform (`zv` = Faktor zu „Einpassen“ + Verschiebung) auf der Fotobox, Canvas rendert in
@@ -60,7 +62,7 @@
   Radien relativ zur Bildgröße (`fullLong`), nicht in festen Pixeln.
   Rauschreduzierung (`detail.noise`/`colorNoise`, Pass 2 vor dem Schärfen): bilateral 5×5, Schrittweite
   ~1,2 Vollbild-Pixel; wirkt erst bei 1:1 voll.
-- Ton-Pipeline (Pass 1, wie Lightroom): Belichtung/WB szenen-linear ohne Kappen, Lichter/Tiefen/Kontrast/
+- Ton-Pipeline (Pass 1): Belichtung/WB szenen-linear ohne Kappen, Lichter/Tiefen/Kontrast/
   Struktur/Klarheit in Blendenstufen (log2-Luminanz) auf einer kantenbewahrenden Basisschicht (Pyramide hat
   `.r` linear, `.g` log2), erst danach filmischer Übergang `tone()` zum Bildschirm (Weiß = Weißpunkt `W`,
   Farbton bleibt, Gamut per Entsättigung). RAW: Grundbelichtung `RAW_BASELINE_EV`, Weißpunkt `RAW_WHITE`

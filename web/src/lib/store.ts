@@ -19,7 +19,7 @@ export interface AppState {
   selectMode: boolean;
   /** Library filter bar (flags, stars, edited, camera, series, focus). */
   filters: Filters;
-  /** Culling: jump to the next photo after a rating or flag (like Caps Lock in Lightroom). */
+  /** Culling: jump to the next photo after a rating or flag (Caps Lock toggles it). */
   autoAdvance: boolean;
   /** Full-screen culling views over the library: one photo (loupe) or 2–4 side by side (compare). */
   view: "grid" | "loupe" | "compare" | "series";
@@ -106,7 +106,7 @@ export function visibleAssets(s: AppState) {
   return out;
 }
 
-/** Selection handling like Lightroom: click = only this, ⌘/Ctrl = toggle, Shift = range. */
+/** Selection handling: click = only this, ⌘/Ctrl = toggle, Shift = range. */
 export function selectClick(id: string, e: { metaKey: boolean; ctrlKey: boolean; shiftKey: boolean }) {
   const s = state;
   const list = visibleAssets(s).map((a) => a.id);

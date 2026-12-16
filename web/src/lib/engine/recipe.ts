@@ -2,7 +2,7 @@
  * A recipe describes every edit of one photo. The pixels of the original are never changed:
  * preview and export render the recipe on top of the source. Saved per photo in the server DB.
  *
- * Groups (wb, basic, …) are the unit for copy/paste, sync and presets, like Lightroom's
+ * Groups (wb, basic, …) are the unit for copy/paste, sync and presets, like the
  * "copy settings" dialog.
  */
 
@@ -96,7 +96,7 @@ export const GROUP_LABEL: Record<Group, string> = {
   spots: "Bereichsreparatur",
 };
 
-/** Groups that are usually not synced to other photos (Lightroom also leaves them unticked). */
+/** Groups that are usually not synced to other photos. */
 export const LOCAL_GROUPS: Group[] = ["geo", "spots"];
 
 export const LINEAR: CurvePoint[] = [

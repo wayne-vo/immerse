@@ -395,7 +395,7 @@ function Grid({ onCatalog, onPanel, panelOpen }: { onCatalog?: () => void; onPan
                     selected={sel.has(a.id)}
                     current={a.id === current}
                     onClick={(e) => {
-                      // Touch: a tap opens the photo (like Lightroom/Photos), in select mode it toggles.
+                      // Touch: a tap opens the photo (like Photos), in select mode it toggles.
                       // ⌘/Ctrl/Shift (iPad with keyboard or trackpad) select like on the desktop.
                       const mod = e.metaKey || e.ctrlKey || e.shiftKey;
                       if (touch && mod) selectClick(a.id, e);
@@ -510,7 +510,7 @@ function Chip({ active, onClick, title, children }: { active: boolean; onClick: 
   );
 }
 
-/** Filter bar like Lightroom's library filter: flags, stars, edited, camera, series and focus. */
+/** Filter bar: flags, stars, edited, camera, series and focus. */
 function FilterBar() {
   const qc = useQueryClient();
   const f = useApp((s) => s.filters);
