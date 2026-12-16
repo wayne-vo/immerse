@@ -11,6 +11,7 @@ import { measure } from "../lib/sharpness";
 import { getState, setState, useApp, visibleAssets } from "../lib/store";
 import { useLayout } from "../lib/layout";
 import { cn, IconButton, toast, Toggle } from "./ui";
+import { InfoButton } from "./PhotoInfo";
 import { openPhotoMenu, PhotoButton } from "./ContextMenu";
 import { onMenu } from "./Menu";
 
@@ -457,6 +458,7 @@ function Loupe() {
         <IconButton title="Zoom (Z, Klick oder Doppeltippen)" active={zoom.on} onClick={() => setZoom({ ...zoom, on: !zoom.on })}>
           {zoom.on ? <ZoomOut className="size-4" /> : <ZoomIn className="size-4" />}
         </IconButton>
+        <InfoButton />
         <Toggle
           checked={auto}
           onChange={(v) => setState({ autoAdvance: v })}

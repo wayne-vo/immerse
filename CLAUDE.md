@@ -122,6 +122,10 @@
   Zurücksetzen/Wert eingeben; Textfelder eigenes Ausschneiden/Kopieren/Einfügen, `data-copy` für Codes.
   `html` ist `user-select: none` + `-webkit-touch-callout: none` (Textfelder ausgenommen). Neue Bereiche: Menü
   nur, wenn es etwas Sinnvolles bietet, sonst passiert nichts.
+- Aufnahmedaten (`components/PhotoInfo.tsx`, Server `meta.ts`): schwebende Karte, Taste I, Info-Knopf in Entwickeln/Lupe,
+  Kontextmenü „Aufnahmedaten“; folgt dem aktuellen Foto. `GET /api/assets/:id/meta` = Immich-EXIF + exiftool (`-lang de`)
+  auf dem ersten MB des Originals (Range-Anfrage, oder Cache-Datei) für Programm, Messung, Blitz, WB, KB-Äquivalent,
+  Seriennummern; Ergebnis im Speicher gecacht. Ohne exiftool nur die Immich-Daten.
 - Immich-API: Version 3.x (`/api/search/metadata`, `/api/timeline/buckets`, Upload `POST /api/assets`
   ohne deviceId/deviceAssetId, Papierkorb `DELETE /api/assets {force:false}`).
 - Testen ohne echtes Immich: kleine Nachbildung der benutzten Endpunkte + Playwright mit

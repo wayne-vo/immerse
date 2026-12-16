@@ -58,6 +58,7 @@ import { BulkSection, FinalizeSection, PresetList, TransferSection, presetGroups
 import { Thumb } from "../components/Thumb";
 import { setFlag, setRating, undoAction } from "../lib/cull";
 import { Button, cn, IconButton, Section, Slider, toast } from "../components/ui";
+import { InfoButton } from "../components/PhotoInfo";
 import { Histogram, type Hist } from "../components/develop/Histogram";
 import { BasicPanel, ColorBody, CurvePanel, DetailPanel, EffectsBody, EffectsPanel, HslPanel, LensPanel, LightBody } from "../components/develop/Panels";
 import { useLayout } from "../lib/layout";
@@ -1856,6 +1857,7 @@ export function Develop() {
         <IconButton title="Vorher/Nachher (oder Foto gedrückt halten)" active={before} onClick={() => setBefore(!before)}>
           <SplitSquareHorizontal className="size-5" />
         </IconButton>
+        <InfoButton />
         {!phone && (
           <>
             <IconButton title="Zoom: Einpassen / 1:1 (auch zwei Finger oder doppelt tippen)" active={zoomed} onClick={() => toggleZoom()}>
@@ -2080,6 +2082,8 @@ export function Develop() {
             <IconButton title="Wiederholen (⌘⇧Z)" disabled={hIndex >= history.length - 1} onClick={() => jump(hIndex + 1)}>
               <Redo2 className="size-4" />
             </IconButton>
+            <div className="mx-1 h-5 w-px bg-line" />
+            <InfoButton />
             <div className="flex-1" />
             {before && <span className="rounded-full bg-surface-3 px-2.5 py-0.5 text-[11px] text-muted">Vorher</span>}
             <span className="ml-2 text-[11px] text-subtle tabular-nums">
