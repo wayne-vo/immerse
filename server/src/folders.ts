@@ -52,9 +52,75 @@ async function upsertTags(paths: string[]): Promise<Map<string, Tag>> {
   return out;
 }
 
-async function deleteTag(id: string) {
+async function deleteTagNow(id: string) {
   await immichJson(`/tags/${id}`, { method: "DELETE" }).catch((e: ImmichError) => {
     if (e.status !== 404) throw e;
+  });
+}
+
+/*
+ * Immich writes every tag change of a photo into its XMP sidecar and reads that file back right after
+ * (SidecarWrite → AssetExtractMetadata, which re-creates every tag path it finds there). When several changes hit
+ * the same photo quickly, a read-back can pick up an older sidecar: a tag that was just taken off comes back, a
+ * deleted folder is created again. Hence:
+ *  - a tag is only deleted once no photo carries it any more (`deleteTag`: take it off the photos, then delete);
+ *  - after every change, `verifyLater` checks the result a few times while Immich settles, and repairs it.
+ */
+
+/** Deletes a folder tag and everything below it without leaving photos linked to it (see above). */
+async function deleteTag(id: string) {
+  const all = await listTags();
+  const root = all.find((t) => t.id === id);
+  if (!root) return;
+  const subtree = all.filter((t) => t.id === id || t.value.startsWith(root.value + "/"));
+  for (const t of subtree) {
+    const ids = await tagAssetIds(t.id);
+    if (ids.length) await untagAssets(t.id, ids);
+  }
+  await deleteTagNow(id);
+  verifyLater({ gone: subtree.map((t) => t.value) });
+}
+
+interface Expectation {
+  /** Tag paths that must not exist any more. */
+  gone?: string[];
+  /** Photos that must not carry these tags any more. */
+  off?: { path: string; ids: string[] }[];
+}
+
+const VERIFY_AFTER = [10_000, 30_000, 75_000];
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Re-checks a tag change while Immich re-reads its sidecars, and undoes what came back. */
+function verifyLater(exp: Expectation) {
+  const user = currentUser();
+  void runAs(user, async () => {
+    let waited = 0;
+    for (const at of VERIFY_AFTER) {
+      await sleep(at - waited);
+      waited = at;
+      try {
+        const all = await listTags();
+        const byPath = new Map(all.map((t) => [t.value.toLowerCase(), t]));
+        for (const o of exp.off ?? []) {
+          const t = byPath.get(o.path.toLowerCase());
+          if (!t || !o.ids.length) continue;
+          const want = new Set(o.ids);
+          const back = (await tagAssetIds(t.id)).filter((id) => want.has(id));
+          if (back.length) await untagAssets(t.id, back);
+        }
+        // Deepest first, so a parent is empty by the time it is looked at.
+        for (const path of [...(exp.gone ?? [])].sort((a, b) => b.split("/").length - a.split("/").length)) {
+          const t = byPath.get(path.toLowerCase());
+          if (!t) continue;
+          const ids = await tagAssetIds(t.id);
+          if (ids.length) await untagAssets(t.id, ids);
+          else if (!all.some((k) => k.parentId === t.id)) await deleteTagNow(t.id);
+        }
+      } catch (e) {
+        console.warn(`folders: verify for user ${user.id} failed: ${(e as Error).message}`);
+      }
+    }
   });
 }
 
@@ -143,6 +209,7 @@ async function moveAlbum(albumId: string, _old: string | null, tag: Tag | null) 
     const all = await listTags();
     const placed = rows().filter((r) => r.album_id !== albumId);
     const idsOf = new Map<string, string[]>();
+    const offs: { path: string; ids: string[] }[] = [];
     for (const t of all) {
       if (t.id === tag?.id) continue;
       const keep = new Set<string>();
@@ -152,17 +219,28 @@ async function moveAlbum(albumId: string, _old: string | null, tag: Tag | null) 
         for (const id of idsOf.get(r.album_id)!) keep.add(id);
       }
       const off = ids.filter((id) => !keep.has(id));
-      if (off.length) await untagAssets(t.id, off);
+      if (off.length) {
+        await untagAssets(t.id, off);
+        offs.push({ path: t.value, ids: off });
+      }
     }
     if (tag) await tagAssets(tag.id, ids);
+    verifyLater({ off: offs });
   }
   setRow(albumId, tag);
 }
 
-/** Tags photos that were added to a filed album (from Immerse; additions elsewhere are caught by `syncSoon`). */
+/**
+ * Photos added to a filed album (from Immerse; additions elsewhere are caught by `syncSoon`) move into the album's
+ * folder: they get its tag and lose every other folder tag, so a photo lies in one folder only.
+ */
 export async function tagAlbumAdditions(albumId: string, ids: string[]) {
   const row = db.prepare("SELECT tag_id FROM album_tags WHERE user_id = ? AND album_id = ?").get(uid(), albumId) as { tag_id: string } | undefined;
-  if (row && ids.length) await tagAssets(row.tag_id, ids);
+  if (!row || !ids.length) return;
+  await tagAssets(row.tag_id, ids);
+  const others = (await listTags()).filter((t) => t.id !== row.tag_id);
+  for (const t of others) await untagAssets(t.id, ids);
+  verifyLater({ off: others.map((t) => ({ path: t.value, ids })) });
 }
 
 // ---- Which folder an album lies in: read from its photos' tags -------------------------------
@@ -400,15 +478,15 @@ export function folderRoutes(app: Hono) {
   app.delete("/api/folders/:id", async (c) => {
     let all = await listTags();
     const f = (await ownTag(all, c.req.param("id")))!;
+    // The folder's own photos (not those of a sub-folder, which move up with their sub-folder).
+    const direct = new Set(await tagAssetIds(f.id));
+    for (const k of all.filter((t) => t.parentId === f.id)) for (const id of await tagAssetIds(k.id)) direct.delete(id);
     for (const k of all.filter((t) => t.parentId === f.id)) {
       await relocate(all, k.id, k.name, f.parentId, true);
       all = await listTags();
     }
     const parent = all.find((t) => t.id === f.parentId) ?? null;
-    if (parent) {
-      const ids = await tagAssetIds(f.id);
-      if (ids.length) await tagAssets(parent.id, ids);
-    }
+    if (parent && direct.size) await tagAssets(parent.id, [...direct]);
     for (const r of rows()) if (r.tag_id === f.id) setRow(r.album_id, parent);
     await deleteTag(f.id);
     return c.json({ ok: true });

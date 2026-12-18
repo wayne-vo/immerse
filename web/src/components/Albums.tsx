@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { BookImage, ChevronRight, Ellipsis, Eye, Folder as FolderIcon, FolderInput, FolderMinus, FolderOpen, FolderPlus, Loader2, Pencil } from "lucide-react";
+import { BookImage, ChevronRight, Ellipsis, Eye, Folder as FolderIcon, FolderInput, FolderMinus, FolderOpen, FolderPlus, Loader2, Pencil, Plus } from "lucide-react";
 import { onMenu, type MenuEntry } from "./Menu";
 import { api, type Album, type Folder, type FolderData, type Scope } from "../lib/api";
-import { setState, useApp } from "../lib/store";
-import { Button, cn, IconButton, Input, Modal, Section, toast } from "./ui";
+import { getState, setState, useApp } from "../lib/store";
+import { Button, cn, IconButton, Input, Modal, Section, toast, Toggle } from "./ui";
 import { addToAlbum } from "../lib/cull";
 
 // ---- Data -------------------------------------------------------------------------------
@@ -264,6 +264,123 @@ export function FolderPicker({
       {row(null, "Kein Ordner (oberste Ebene)", 0)}
       {list.filter((n) => !hidden.has(n.id)).map((n) => row(n.id, n.name, n.depth))}
     </div>
+  );
+}
+
+/**
+ * The folder a new album goes into: shown as a path, "Ändern" opens the tree, and a new folder can be created right
+ * there (inside the chosen one). `null` = no folder.
+ */
+export function AlbumFolderChooser({ value, onChange }: { value: string | null; onChange: (id: string | null) => void }) {
+  const qc = useQueryClient();
+  const albums = useAlbums();
+  const folders = useFolders();
+  const { roots, nodes } = useMemo(() => buildTree(folders.data, albums.data ?? []), [folders.data, albums.data]);
+  const [open, setOpen] = useState(false);
+  const [newName, setNewName] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const chosen = value !== null ? nodes.get(value) : undefined;
+  const create = async () => {
+    const name = (newName ?? "").trim();
+    if (!name) return;
+    setBusy(true);
+    try {
+      const res = await api<{ id: string }>("/api/folders", { method: "POST", json: { name, parentId: value } });
+      await qc.invalidateQueries({ queryKey: ["folders"] });
+      onChange(res.id);
+      setNewName(null);
+      setOpen(false);
+    } catch (e) {
+      toast((e as Error).message, "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="rounded-xl border border-line">
+      <div className="flex items-center gap-2 px-3 py-2">
+        <FolderIcon className="size-4 shrink-0 text-subtle" />
+        <div className="min-w-0 flex-1">
+          <div className="text-[11px] text-subtle touch:text-[12.5px]">Ordner</div>
+          <div className="truncate text-[13px] font-medium touch:text-[15px]">{chosen ? chosen.path.split("/").join(" › ") : "Kein Ordner"}</div>
+        </div>
+        <Button size="sm" onClick={() => (setOpen(!open), setNewName(null))}>
+          {open ? "Fertig" : "Ändern"}
+        </Button>
+      </div>
+      {open && (
+        <div className="space-y-2 border-t border-line p-2">
+          {newName === null ? (
+            <Button size="sm" icon={<FolderPlus className="size-3.5" />} onClick={() => setNewName("")}>
+              {chosen ? `Neuer Ordner in „${chosen.name}“` : "Neuer Ordner"}
+            </Button>
+          ) : (
+            <div className="flex gap-2">
+              <Input autoFocus placeholder="Name des Ordners" value={newName} onChange={(e) => setNewName(e.target.value)} onKeyDown={(e) => e.key === "Enter" && void create()} />
+              <Button variant="primary" loading={busy} disabled={!newName.trim()} onClick={() => void create()}>
+                Anlegen
+              </Button>
+            </div>
+          )}
+          <FolderPicker roots={roots} value={value} onChange={(id) => (onChange(id), setOpen(false))} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** "Neues Album": name, folder (preset when opened inside a folder) and, if photos are selected, those photos. */
+function NewAlbumDialog({ folderId, onClose, onDone }: { folderId: string | null; onClose: () => void; onDone: (folderId: string | null) => void }) {
+  const qc = useQueryClient();
+  const selection = useApp((s) => s.selection);
+  const [name, setName] = useState("");
+  const [folder, setFolder] = useState<string | null>(folderId);
+  const [withSel, setWithSel] = useState(selection.length > 0);
+  const [busy, setBusy] = useState(false);
+  const save = async () => {
+    if (!name.trim()) return;
+    setBusy(true);
+    try {
+      const ids = withSel ? selection : [];
+      const a = await api<{ id: string; name: string }>("/api/albums", { method: "POST", json: { name: name.trim(), folderId: folder, assetIds: ids } });
+      void qc.invalidateQueries({ queryKey: ["albums"] });
+      void qc.invalidateQueries({ queryKey: ["folders"] });
+      onDone(folder);
+      onClose();
+      setState({ scope: { kind: "album", id: a.id, name: a.name }, selection: [] });
+      toast(ids.length ? `Album „${a.name}“ mit ${ids.length} ${ids.length === 1 ? "Foto" : "Fotos"} angelegt` : `Album „${a.name}“ angelegt – jetzt Fotos hinzufügen`, "success");
+    } catch (e) {
+      toast((e as Error).message, "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal
+      open
+      onClose={() => !busy && onClose()}
+      title="Neues Album"
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>
+            Abbrechen
+          </Button>
+          <Button variant="primary" loading={busy} disabled={!name.trim()} onClick={() => void save()}>
+            Anlegen
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-3">
+        <Input autoFocus value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === "Enter" && void save()} placeholder="Name des Albums" />
+        <AlbumFolderChooser value={folder} onChange={setFolder} />
+        {selection.length > 0 ? (
+          <Toggle checked={withSel} onChange={setWithSel} label={<span className="text-[13px] touch:text-[15px]">{selection.length} ausgewählte {selection.length === 1 ? "Foto" : "Fotos"} hinzufügen</span>} />
+        ) : (
+          <p className="text-[12px] text-subtle touch:text-[14px]">Tipp: Fotos vorher auswählen, dann kommen sie direkt ins Album. Sonst danach über „Zu Album hinzufügen“.</p>
+        )}
+      </div>
+    </Modal>
   );
 }
 
@@ -536,18 +653,7 @@ export function AlbumTree() {
         />
       )}
       {dialog?.kind === "newAlbum" && (
-        <NameDialog
-          title="Neues Album"
-          initial=""
-          confirm="Anlegen"
-          onClose={() => setDialog(null)}
-          onSave={async (name) => {
-            await api("/api/albums", { method: "POST", json: { name, folderId: dialog.folderId } });
-            if (dialog.folderId !== null) toggle(dialog.folderId, true);
-            void qc.invalidateQueries({ queryKey: ["albums"] });
-            refresh();
-          }}
-        />
+        <NewAlbumDialog folderId={dialog.folderId} onClose={() => setDialog(null)} onDone={(f) => (f !== null ? toggle(f, true) : undefined, refresh())} />
       )}
       {dialog?.kind === "rename" && (
         <NameDialog
@@ -637,6 +743,7 @@ export function AddToAlbumHost() {
   const [ids, setIds] = useState<string[] | null>(null);
   const [albumId, setAlbumId] = useState<string | null>(null);
   const [newName, setNewName] = useState("");
+  const [folder, setFolder] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const albums = useAlbums();
   useEffect(() => {
@@ -644,6 +751,9 @@ export function AddToAlbumHost() {
       setIds(x);
       setAlbumId(null);
       setNewName("");
+      // A new album goes into the folder the photos were picked in, unless changed.
+      const scope = getState().scope;
+      setFolder(scope.kind === "folder" ? scope.id : null);
     };
     addOpeners.add(o);
     return () => void addOpeners.delete(o);
@@ -655,7 +765,7 @@ export function AddToAlbumHost() {
     if (!ids || !ok) return;
     setBusy(true);
     try {
-      await addToAlbum(ids, newName.trim() ? { newName: newName.trim() } : { id: album!.id, name: album!.name });
+      await addToAlbum(ids, newName.trim() ? { newName: newName.trim(), folderId: folder } : { id: album!.id, name: album!.name });
       setIds(null);
     } catch (e) {
       toast((e as Error).message, "error");
@@ -693,6 +803,7 @@ export function AddToAlbumHost() {
           onChange={(e) => setNewName(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && void run()}
         />
+        {newName.trim() && <AlbumFolderChooser value={folder} onChange={setFolder} />}
       </div>
     </Modal>
   );
@@ -705,6 +816,7 @@ export function AddToAlbumHost() {
  * which then shows the folder's photos without an album (the same structure as in the other app on Immich).
  */
 export function FolderContents({ id }: { id: string }) {
+  const [newAlbum, setNewAlbum] = useState(false);
   const albums = useAlbums();
   const folders = useFolders();
   const { nodes } = useMemo(() => buildTree(folders.data, albums.data ?? []), [folders.data, albums.data]);
@@ -714,9 +826,9 @@ export function FolderContents({ id }: { id: string }) {
   const open = (scope: Scope) => setState({ scope, selection: [] });
   const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name, "de", { sensitivity: "base", numeric: true });
   const list = [...node.albums].sort(byName);
-  if (!node.children.length && !list.length && !parent && !folders.data?.syncing) return null;
   return (
     <div className="shrink-0 border-b border-line">
+      {newAlbum && <NewAlbumDialog folderId={id} onClose={() => setNewAlbum(false)} onDone={() => undefined} />}
       <div className="scroll-thin flex gap-3 overflow-x-auto px-4 py-3 touch:px-3">
         {parent && (
           <Tile
@@ -757,6 +869,7 @@ export function FolderContents({ id }: { id: string }) {
             ]}
           />
         ))}
+        <Tile label="Neues Album" sub="in diesem Ordner" icon={<Plus className="size-7" strokeWidth={1.5} />} onClick={() => setNewAlbum(true)} muted />
         {folders.data?.syncing && (
           <div className="flex shrink-0 items-center gap-1.5 self-center text-[12px] text-subtle">
             <Loader2 className="size-3.5 animate-spin" /> Alben werden zugeordnet …
