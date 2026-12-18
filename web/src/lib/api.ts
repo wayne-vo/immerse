@@ -218,6 +218,10 @@ export interface FolderData {
   folders: Folder[];
   /** albumId → folderId */
   albums: Record<string, string>;
+  /** Albums whose photos lie equally in two folders (shown without a folder until filed by hand). */
+  mixed?: string[];
+  /** The placement of the albums is being read from the photos' tags right now. */
+  syncing?: boolean;
 }
 
 export interface ImportResult {

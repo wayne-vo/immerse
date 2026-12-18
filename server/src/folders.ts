@@ -3,14 +3,14 @@
  *
  * Immich has no folders, but it has nested tags: the tag "Urlaub/2019/Rom" is the folder "Rom" inside "2019"
  * inside "Urlaub". Immerse shows the user's whole tag tree as folders (the same structure other apps on the same
- * Immich show), and writes new folders back as tags. An album cannot carry a tag in Immich, so which album sits in
- * which folder is stored here (`album_tags`); every photo of such an album gets the folder's tag, so the
- * structure is also visible per photo everywhere else.
+ * Immich show), and writes new folders back as tags. An album cannot carry a tag in Immich, so which album lies in
+ * which folder is read from its photos' tags (see `placeAlbum`); `album_tags` only remembers the result. Albums
+ * sorted elsewhere (by tagging their photos) therefore show up in the right folder here, too.
  *
  * Rules (same as for photos sorted into folders elsewhere):
  *  - a photo "in" a folder carries exactly that folder's tag (not the tags of the folders above it);
- *  - moving an album takes the old folder's tag off its photos (unless another album keeps them there) and
- *    puts the new one on;
+ *  - moving an album takes every other folder tag off its photos (unless another album in that folder keeps
+ *    them there) and puts the new one on, so the move is the same in every app;
  *  - Immich cannot rename or move a tag (its path is fixed), so renaming/moving a folder rebuilds it with
  *    everything below and moves the photos over;
  *  - dissolving a folder moves its content (albums, sub-folders, photos) one level up.
@@ -132,16 +132,30 @@ async function repair(all: Tag[]) {
   }
 }
 
-/** Puts `tag` on all photos of the album, and takes `old` off (except photos another album keeps in `old`). */
-async function moveAlbum(albumId: string, old: string | null, tag: Tag | null) {
+/**
+ * Files an album into `tag` (or none). Its photos get the folder's tag, and every other folder tag comes off
+ * them, so each photo sits in one folder only. A photo keeps another folder's tag only where another album
+ * that lies in that folder holds it too (one photo in two albums in two folders).
+ */
+async function moveAlbum(albumId: string, _old: string | null, tag: Tag | null) {
   const ids = await albumAssetIds(albumId);
-  if (old && old !== tag?.id && ids.length) {
-    const keep = new Set<string>();
-    for (const r of rows()) if (r.tag_id === old && r.album_id !== albumId) for (const id of await albumAssetIds(r.album_id)) keep.add(id);
-    const off = ids.filter((id) => !keep.has(id));
-    if (off.length) await untagAssets(old, off);
+  if (ids.length) {
+    const all = await listTags();
+    const placed = rows().filter((r) => r.album_id !== albumId);
+    const idsOf = new Map<string, string[]>();
+    for (const t of all) {
+      if (t.id === tag?.id) continue;
+      const keep = new Set<string>();
+      for (const r of placed) {
+        if (r.tag_id !== t.id) continue;
+        if (!idsOf.has(r.album_id)) idsOf.set(r.album_id, await albumAssetIds(r.album_id));
+        for (const id of idsOf.get(r.album_id)!) keep.add(id);
+      }
+      const off = ids.filter((id) => !keep.has(id));
+      if (off.length) await untagAssets(t.id, off);
+    }
+    if (tag) await tagAssets(tag.id, ids);
   }
-  if (tag && ids.length) await tagAssets(tag.id, ids);
   setRow(albumId, tag);
 }
 
@@ -151,16 +165,34 @@ export async function tagAlbumAdditions(albumId: string, ids: string[]) {
   if (row && ids.length) await tagAssets(row.tag_id, ids);
 }
 
-// ---- Background sync -----------------------------------------------------------------------
-
-const SYNC_EVERY = 10 * 60_000;
-const lastSync = new Map<number, number>();
-const syncing = new Set<number>();
+// ---- Which folder an album lies in: read from its photos' tags -------------------------------
 
 /**
- * Photos added to an album in another app (e.g. the Immich app) carry no folder tag yet: at most every ten
- * minutes, the folder list re-applies each filed album's tag to all its photos (tagging twice changes nothing).
- * Albums deleted in Immich lose their entry.
+ * The tags on the photos are the only truth, so every app on the same Immich (and the Immich app itself) shows
+ * the same structure without sharing anything else. An album lies in the folder whose tag most of its photos
+ * carry as their own (deepest) tag – at least half of them. When two folders are equally strong, the folder it
+ * was last filed into in Immerse wins; otherwise it stays without a folder and is reported as `mixed`.
+ * `album_tags` only remembers the result (and decides ties).
+ */
+export function placeAlbum(size: number, counts: Map<string, number>, current: string | null): { tag: string | null; mixed: boolean } {
+  let best = 0;
+  for (const n of counts.values()) best = Math.max(best, n);
+  if (!size || best * 2 < size) return { tag: null, mixed: false };
+  const top = [...counts].filter(([, n]) => n === best).map(([t]) => t);
+  if (top.length === 1) return { tag: top[0], mixed: false };
+  if (current && top.includes(current)) return { tag: current, mixed: false };
+  return { tag: null, mixed: true };
+}
+
+const SYNC_EVERY = 5 * 60_000;
+const lastSync = new Map<number, number>();
+const syncing = new Set<number>();
+const mixedAlbums = new Map<number, string[]>();
+
+/**
+ * Re-reads the placement of every album from the photos' tags (at most every five minutes, in the background).
+ * Photos added to a filed album elsewhere that carry no folder tag at all get the album's folder tag; photos
+ * that were moved to another folder elsewhere are left alone. Empty albums keep the folder they were filed into.
  */
 function syncSoon(force = false) {
   const user = currentUser();
@@ -169,15 +201,42 @@ function syncSoon(force = false) {
   lastSync.set(user.id, Date.now());
   void runAs(user, async () => {
     try {
-      const albums = new Set((await immichJson<ImmichAlbum[]>("/albums")).map((a) => a.id));
-      for (const r of rows()) {
-        if (!albums.has(r.album_id)) {
-          setRow(r.album_id, null);
-          continue;
-        }
-        const ids = await albumAssetIds(r.album_id);
-        if (ids.length) await tagAssets(r.tag_id, ids);
+      const all = await listTags();
+      const own = new Map<string, Set<string>>();
+      for (const t of all) own.set(t.id, new Set(await tagAssetIds(t.id)));
+      // Own tag = the tag's photos minus those in a sub-folder (Immich's tag search covers the subtree).
+      const direct = new Map<string, Set<string>>();
+      for (const t of all) {
+        const inKids = new Set<string>();
+        for (const k of all) if (k.parentId === t.id) for (const id of own.get(k.id)!) inKids.add(id);
+        direct.set(t.id, new Set([...own.get(t.id)!].filter((id) => !inKids.has(id))));
       }
+      const tagged = new Set<string>();
+      for (const s of direct.values()) for (const id of s) tagged.add(id);
+
+      const albums = await immichJson<ImmichAlbum[]>("/albums");
+      const known = new Set(albums.map((a) => a.id));
+      const current = new Map(rows().map((r) => [r.album_id, r.tag_id]));
+      for (const albumId of current.keys()) if (!known.has(albumId)) setRow(albumId, null);
+      const byId = new Map(all.map((t) => [t.id, t]));
+      const mixed: string[] = [];
+      for (const a of albums) {
+        const ids = await albumAssetIds(a.id);
+        if (!ids.length) continue;
+        const counts = new Map<string, number>();
+        for (const [tid, s] of direct) {
+          let n = 0;
+          for (const id of ids) if (s.has(id)) n++;
+          if (n) counts.set(tid, n);
+        }
+        const place = placeAlbum(ids.length, counts, current.get(a.id) ?? null);
+        if (place.mixed) mixed.push(a.id);
+        const tag = place.tag ? byId.get(place.tag) ?? null : null;
+        setRow(a.id, tag);
+        const untagged = tag ? ids.filter((id) => !tagged.has(id)) : [];
+        if (tag && untagged.length) await tagAssets(tag.id, untagged);
+      }
+      mixedAlbums.set(user.id, mixed);
     } catch (e) {
       console.warn(`folders: sync for user ${user.id} failed: ${(e as Error).message}`);
     } finally {
@@ -284,13 +343,17 @@ async function ownTag(all: Tag[], id: unknown): Promise<Tag | null> {
 
 export function folderRoutes(app: Hono) {
   app.get("/api/folders", async (c) => {
-    if (await migrateLegacy()) syncSoon(true);
+    const first = !lastSync.has(currentUser().id);
+    if ((await migrateLegacy()) || first) syncSoon(true);
     const all = await listTags();
     await repair(all);
     syncSoon();
+    const user = currentUser().id;
     return c.json({
       folders: all.map((t) => ({ id: t.id, parentId: t.parentId, name: t.name, path: t.value })),
       albums: Object.fromEntries(rows().map((r) => [r.album_id, r.tag_id])),
+      mixed: mixedAlbums.get(user) ?? [],
+      syncing: syncing.has(user),
     });
   });
 
