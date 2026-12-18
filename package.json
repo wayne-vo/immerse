@@ -2,6 +2,7 @@
   "name": "immerse",
   "private": true,
   "version": "0.1.0",
+  "license": "AGPL-3.0-or-later",
   "description": "Self-hosted RAW editor on top of Immich – a photo editor for the home network.",
   "type": "module",
   "workspaces": ["server", "web"],
