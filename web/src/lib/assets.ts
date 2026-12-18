@@ -3,7 +3,7 @@ import { useInfiniteQuery } from "@tanstack/react-query";
 import { api, type LibAsset, type Scope } from "./api";
 import { setState, useApp } from "./store";
 
-type Page = { items: LibAsset[]; nextPage: number | null; total: number };
+type Page = { items: LibAsset[]; nextPage: number | null; total: number; pending?: boolean };
 
 function scopeBody(s: Scope) {
   switch (s.kind) {
@@ -32,6 +32,8 @@ export function useScopeAssets() {
     queryFn: ({ pageParam }) => api<Page>("/api/assets/search", { method: "POST", json: { ...scopeBody(scope), page: pageParam } }),
     initialPageParam: 1,
     getNextPageParam: (last, all) => (last.nextPage && all.length < 20 ? last.nextPage : undefined),
+    // A folder's photos without an album are known once the albums' folders are worked out: ask again until then.
+    refetchInterval: (q) => (q.state.data?.pages[0]?.pending ? 3000 : false),
   });
   useEffect(() => {
     if (q.hasNextPage && !q.isFetchingNextPage) void q.fetchNextPage();
@@ -47,7 +49,7 @@ export function useScopeAssets() {
       };
     });
   }, [q.data]);
-  return { loading: q.isLoading, error: q.error as Error | null, fetching: q.isFetching, total: q.data?.pages[0]?.total ?? 0 };
+  return { loading: q.isLoading || !!q.data?.pages[0]?.pending, error: q.error as Error | null, fetching: q.isFetching, total: q.data?.pages[0]?.total ?? 0 };
 }
 
 export function scopeTitle(s: Scope) {
