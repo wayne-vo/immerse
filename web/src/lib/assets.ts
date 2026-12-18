@@ -12,7 +12,7 @@ function scopeBody(s: Scope) {
     case "album":
       return { albumId: s.id };
     case "folder":
-      return { folderId: s.id };
+      return { folderId: s.id, folderAll: !!s.all };
     case "edited":
       return { edited: true };
     case "favorites":
@@ -61,8 +61,9 @@ export function scopeTitle(s: Scope) {
     case "trash":
       return "Papierkorb";
     case "album":
-    case "folder":
       return s.name;
+    case "folder":
+      return s.all ? `${s.name} · alle Fotos` : s.name;
     case "month": {
       const [y, m] = s.month.split("-").map(Number);
       return new Date(y, m - 1, 1).toLocaleDateString("de-DE", { month: "long", year: "numeric" });

@@ -16,6 +16,7 @@ import { externalMaskRoutes, externalRoutes } from "./external.js";
 import { lensRoutes } from "./lens.js";
 import { metaRoutes } from "./meta.js";
 import { libraryRoutes } from "./library.js";
+import { loosePhotoIds } from "./folders.js";
 import { cullRoutes, marksMap, type Marks } from "./cull.js";
 import { cameraName, cleanUrl, immichFetch, immichJson, ImmichError, resolveBase, isRawName, isWebImage, type ImmichAlbum, type ImmichAsset } from "./immich.js";
 
@@ -168,7 +169,32 @@ function editedMap(ids: string[]) {
 }
 
 app.post("/api/assets/search", async (c) => {
-  const q = (await c.req.json()) as { albumId?: string; folderId?: string; month?: string; page?: number; edited?: boolean; favorite?: boolean; trash?: boolean };
+  const q = (await c.req.json()) as {
+    albumId?: string;
+    folderId?: string;
+    /** With `folderId`: every photo of the folder and its sub-folders (default: only those without an album). */
+    folderAll?: boolean;
+    month?: string;
+    page?: number;
+    edited?: boolean;
+    favorite?: boolean;
+    trash?: boolean;
+  };
+  if (q.folderId && !q.folderAll) {
+    // A folder like a directory: its sub-folders and albums are shown above, here only its photos without an album.
+    const loose = await loosePhotoIds(q.folderId);
+    const items: ImmichAsset[] = [];
+    for (let page = 1; loose.size && page <= 100; page++) {
+      const res = await immichJson<{ assets: { items: ImmichAsset[]; nextPage: string | null } }>("/search/metadata", {
+        method: "POST",
+        json: { page, size: 1000, type: "IMAGE", withExif: true, order: "desc", tagIds: [q.folderId] },
+      });
+      for (const a of res.assets.items) if (loose.has(a.id) && a.type === "IMAGE" && !a.isTrashed) items.push(a);
+      if (!res.assets.nextPage) break;
+    }
+    const meta = metaFor(items.map((a) => a.id));
+    return c.json({ items: items.map((a) => toLib(a, meta)), nextPage: null, total: items.length });
+  }
   if (q.edited) {
     // Everything with a recipe, newest edit first.
     const rows = db.prepare("SELECT asset_id FROM recipes WHERE user_id = ? ORDER BY updated_at DESC LIMIT 1000").all(uid()) as { asset_id: string }[];

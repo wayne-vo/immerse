@@ -187,7 +187,8 @@ export type Scope =
   | { kind: "all" }
   | { kind: "month"; month: string }
   | { kind: "album"; id: string; name: string }
-  | { kind: "folder"; id: string; name: string }
+  /** A folder: sub-folders and albums above, its photos without an album below; `all` = every photo incl. sub-folders. */
+  | { kind: "folder"; id: string; name: string; all?: boolean }
   | { kind: "edited" }
   | { kind: "favorites" }
   | { kind: "trash" };
@@ -218,8 +219,6 @@ export interface FolderData {
   folders: Folder[];
   /** albumId → folderId */
   albums: Record<string, string>;
-  /** Albums whose photos lie equally in two folders (shown without a folder until filed by hand). */
-  mixed?: string[];
   /** The placement of the albums is being read from the photos' tags right now. */
   syncing?: boolean;
 }
