@@ -14,7 +14,12 @@ export function useAlbums() {
 }
 
 export function useFolders() {
-  return useQuery({ queryKey: ["folders"], queryFn: () => api<FolderData>("/api/folders") });
+  return useQuery({
+    queryKey: ["folders"],
+    queryFn: () => api<FolderData>("/api/folders"),
+    // While the server reads the albums' folders from the photos' tags, ask again until it is done.
+    refetchInterval: (q) => (q.state.data?.syncing ? 3000 : false),
+  });
 }
 
 export interface FolderNode extends Folder {
@@ -410,8 +415,14 @@ export function AlbumTree() {
     },
   ];
 
+  const mixed = new Set(folders.data?.mixed ?? []);
   const albumRow = (a: Album, folderId: string | null, depth: number) => (
-    <div key={a.id} draggable onDragStart={(e) => e.dataTransfer.setData(DRAG_ALBUM, a.id)}>
+    <div
+      key={a.id}
+      draggable
+      onDragStart={(e) => e.dataTransfer.setData(DRAG_ALBUM, a.id)}
+      title={mixed.has(a.id) ? "Die Fotos liegen gleich oft in zwei Ordnern – in einen Ordner ziehen, um es festzulegen" : undefined}
+    >
       <ScopeItem
         scope={{ kind: "album", id: a.id, name: a.name }}
         icon={<BookImage className="size-3.5 shrink-0" />}
@@ -495,6 +506,11 @@ export function AlbumTree() {
     >
       <div {...dropProps(null)} className={cn("-mx-1 rounded-lg px-1 pb-1", dropOn === "root" && "ring-1 ring-accent/60")}>
         {(albums.isLoading || folders.isLoading) && <Loader2 className="size-4 animate-spin text-subtle" />}
+        {folders.data?.syncing && (
+          <p className="flex items-center gap-1.5 py-1 text-[11.5px] text-subtle">
+            <Loader2 className="size-3 animate-spin" /> Ordner werden aus den Tags gelesen …
+          </p>
+        )}
         {roots.map(folderRow)}
         {loose.map((a) => albumRow(a, null, 0))}
         {albums.data && !albums.data.length && !roots.length && <p className="text-[12px] text-subtle">Keine Alben</p>}

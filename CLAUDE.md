@@ -136,10 +136,14 @@
 - Testen ohne echtes Immich: kleine Nachbildung der benutzten Endpunkte + Playwright mit
   `--use-angle=swiftshader --enable-unsafe-swiftshader` (WebGL2 mit Float-Rendertargets).
 - Album-Ordner = Immich-Tags (`server/src/folders.ts`): Ordner „Urlaub/2019“ = verschachtelter Tag, ganzer Tag-Baum
-  wird als Ordner gezeigt (gleiche Struktur wie andere Apps am selben Immich). Welches Album in welchem Ordner liegt,
-  steht in `album_tags` (Immich kann Alben nicht taggen); alle Fotos eines einsortierten Albums tragen genau den Tag
-  ihres Ordners (nicht die darüber). Album verschieben = alten Tag ab (außer ein anderes Album hält das Foto dort),
-  neuen drauf; Fotos, die anderswo ins Album kamen, taggt `syncSoon` (höchstens alle 10 min). Umbenennen/Verschieben
+  wird als Ordner gezeigt (gleiche Struktur wie andere Apps am selben Immich). Immich kann Alben nicht taggen: In
+  welchem Ordner ein Album liegt, entscheiden allein die Tags seiner Fotos (`placeAlbum`: der eigene, tiefste Tag,
+  den mindestens die Hälfte trägt; Gleichstand → zuletzt in Immerse gewählter Ordner, sonst ohne Ordner + `mixed`).
+  `album_tags` merkt sich nur das Ergebnis. `syncSoon` liest das im Hintergrund neu (beim ersten Aufruf, dann
+  höchstens alle 5 min, `syncing` → Oberfläche fragt nach) und taggt Albumfotos ganz ohne Ordner-Tag mit dem Ordner
+  des Albums. Album verschieben = alle anderen Ordner-Tags von seinen Fotos ab (außer ein anderes Album in jenem
+  Ordner hält das Foto), neuen drauf – so ist ein Foto in genau einem Ordner, gleich in jeder App. Ordner zeigen
+  nur Unterordner und Alben, keine Fotos. Umbenennen/Verschieben
   baut den Tag-Zweig neu (Immich kann Tags nicht umbenennen); Ordner auflösen verschiebt Alben, Unterordner und
   Fotos eine Ebene hoch. Tag-IDs ändern sich dabei → Zuordnung über Pfad bzw. Tags eines Albumfotos reparieren
   (`repair`). Alte Tabellen `album_folders`/`album_folder_items` werden je Benutzer einmal in Tags umgewandelt.
