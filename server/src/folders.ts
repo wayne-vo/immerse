@@ -271,6 +271,9 @@ const wordsOf = (s: string) =>
     .split(/[^\p{L}\p{N}]+/u)
     .filter((w) => w.length > 1);
 
+/** True while the albums' folders are being worked out for the current user. */
+export const isSyncing = () => syncing.has(currentUser().id);
+
 /** A folder's own photos that are in none of the albums lying in it ("photos without an album"). */
 export async function loosePhotoIds(folderId: string): Promise<Set<string>> {
   const all = await listTags();
@@ -282,6 +285,7 @@ export async function loosePhotoIds(folderId: string): Promise<Set<string>> {
 
 const SYNC_EVERY = 5 * 60_000;
 const lastSync = new Map<number, number>();
+const lastSig = new Map<number, string>();
 const syncing = new Set<number>();
 
 /**
@@ -437,8 +441,13 @@ export function folderRoutes(app: Hono) {
     const first = !lastSync.has(currentUser().id);
     if ((await migrateLegacy()) || first) syncSoon(true);
     const all = await listTags();
+    // Folders changed since the last look (also in another app, e.g. folders dissolved there): the albums'
+    // folders must be worked out again now, not in up to five minutes.
+    const sig = all.map((t) => `${t.id}:${t.value}`).sort().join("|");
+    const before = lastSig.get(currentUser().id);
+    lastSig.set(currentUser().id, sig);
     await repair(all);
-    syncSoon();
+    syncSoon(before !== undefined && before !== sig);
     const user = currentUser().id;
     return c.json({
       folders: all.map((t) => ({ id: t.id, parentId: t.parentId, name: t.name, path: t.value })),

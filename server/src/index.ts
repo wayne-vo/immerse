@@ -16,7 +16,7 @@ import { externalMaskRoutes, externalRoutes } from "./external.js";
 import { lensRoutes } from "./lens.js";
 import { metaRoutes } from "./meta.js";
 import { libraryRoutes } from "./library.js";
-import { loosePhotoIds } from "./folders.js";
+import { isSyncing, loosePhotoIds } from "./folders.js";
 import { cullRoutes, marksMap, type Marks } from "./cull.js";
 import { cameraName, cleanUrl, immichFetch, immichJson, ImmichError, resolveBase, isRawName, isWebImage, type ImmichAlbum, type ImmichAsset } from "./immich.js";
 
@@ -182,6 +182,8 @@ app.post("/api/assets/search", async (c) => {
   };
   if (q.folderId && !q.folderAll) {
     // A folder like a directory: its sub-folders and albums are shown above, here only its photos without an album.
+    // While the albums' folders are being worked out, which photos are without an album is not known yet.
+    if (isSyncing()) return c.json({ items: [], nextPage: null, total: 0, pending: true });
     const loose = await loosePhotoIds(q.folderId);
     const items: ImmichAsset[] = [];
     for (let page = 1; loose.size && page <= 100; page++) {
