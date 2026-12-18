@@ -178,6 +178,6 @@ Benötigt lokal `dcraw_emu` (libraw-bin / libraw-tools) und `exiftool`.
 
 ## Lizenz
 
-[AGPL-3.0-or-later](LICENSE). Wer Immerse verändert und weitergibt oder verändert als Dienst im Netz anbietet, muss
-den geänderten Quellcode unter derselben Lizenz offenlegen. Die Objektivdaten in `server/lensfun/` stammen aus
-Lensfun und stehen unter CC BY-SA 3.0. Immerse ist ein unabhängiges Projekt und gehört nicht zu Immich.
+[MIT](LICENSE): Jeder darf Immerse nutzen, verändern, weitergeben und auch gewerblich einsetzen – einzige Bedingung
+ist, den Lizenzhinweis beizubehalten. Ausgenommen sind die Objektivdaten in `server/lensfun/`: Sie stammen aus
+Lensfun und stehen weiter unter CC BY-SA 3.0. Immerse ist ein unabhängiges Projekt und gehört nicht zu Immich.
