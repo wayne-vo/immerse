@@ -204,6 +204,7 @@ async function repair(all: Tag[]) {
  * that lies in that folder holds it too (one photo in two albums in two folders).
  */
 async function moveAlbum(albumId: string, _old: string | null, tag: Tag | null) {
+  noteFiled(albumId);
   const ids = await albumAssetIds(albumId);
   if (ids.length) {
     const all = await listTags();
@@ -227,6 +228,7 @@ async function moveAlbum(albumId: string, _old: string | null, tag: Tag | null) 
     if (tag) await tagAssets(tag.id, ids);
     verifyLater({ off: offs });
   }
+  noteFiled(albumId);
   setRow(albumId, tag);
 }
 
@@ -287,6 +289,13 @@ const SYNC_EVERY = 5 * 60_000;
 const lastSync = new Map<number, number>();
 const lastSig = new Map<number, string>();
 const syncing = new Set<number>();
+/** When an album was last filed by hand (user id → album id → time); a sync that started before must not undo it. */
+const filedAt = new Map<number, Map<string, number>>();
+const noteFiled = (albumId: string) => {
+  const m = filedAt.get(uid()) ?? new Map<string, number>();
+  filedAt.set(uid(), m);
+  m.set(albumId, Date.now());
+};
 
 /**
  * Re-reads the placement of every album from the photos' tags (at most every five minutes, in the background).
@@ -298,6 +307,10 @@ function syncSoon(force = false) {
   if (syncing.has(user.id) || (!force && Date.now() - (lastSync.get(user.id) ?? 0) < SYNC_EVERY)) return;
   syncing.add(user.id);
   lastSync.set(user.id, Date.now());
+  const started = Date.now();
+  // Filed by hand while this sync reads the tags, or shortly before (Immich may still be re-reading its sidecars
+  // and briefly show old tags): its picture of that album is out of date, keep what was done by hand.
+  const filedSince = (albumId: string) => (filedAt.get(user.id)?.get(albumId) ?? 0) >= started - 90_000;
   void runAs(user, async () => {
     try {
       const all = await listTags();
@@ -315,7 +328,7 @@ function syncSoon(force = false) {
 
       const albums = await immichJson<ImmichAlbum[]>("/albums");
       const known = new Set(albums.map((a) => a.id));
-      for (const r of rows()) if (!known.has(r.album_id)) setRow(r.album_id, null);
+      for (const r of rows()) if (!known.has(r.album_id) && !filedSince(r.album_id)) setRow(r.album_id, null);
       const byId = new Map(all.map((t) => [t.id, t]));
       for (const a of albums) {
         const ids = await albumAssetIds(a.id);
@@ -326,8 +339,10 @@ function syncSoon(force = false) {
           for (const id of ids) if (s.has(id)) n++;
           if (n) counts.set(tid, n);
         }
+        if (filedSince(a.id)) continue;
         const place = placeAlbum(a.albumName, ids.length, counts, byId);
         const tag = place ? byId.get(place) ?? null : null;
+        if (filedSince(a.id)) continue;
         setRow(a.id, tag);
         const untagged = tag ? ids.filter((id) => !tagged.has(id)) : [];
         if (tag && untagged.length) await tagAssets(tag.id, untagged);
@@ -336,6 +351,11 @@ function syncSoon(force = false) {
       console.warn(`folders: sync for user ${user.id} failed: ${(e as Error).message}`);
     } finally {
       syncing.delete(user.id);
+      // Albums were filed during this sync: read once more after Immich has settled, so later changes elsewhere
+      // to those albums are not missed either.
+      if ([...(filedAt.get(user.id)?.values() ?? [])].some((t) => t >= started - 90_000)) {
+        setTimeout(() => void runAs(user, async () => syncSoon(true)), 90_000);
+      }
     }
   });
 }
