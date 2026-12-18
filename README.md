@@ -176,6 +176,8 @@ npm run build
 
 Benötigt lokal `dcraw_emu` (libraw-bin / libraw-tools) und `exiftool`.
 
-## Hinweise
+## Lizenz
 
-Immerse ist ein unabhängiges Projekt und gehört nicht zu Immich. Lensfun-Daten unter CC BY-SA 3.0.
+[AGPL-3.0-or-later](LICENSE). Wer Immerse verändert und weitergibt oder verändert als Dienst im Netz anbietet, muss
+den geänderten Quellcode unter derselben Lizenz offenlegen. Die Objektivdaten in `server/lensfun/` stammen aus
+Lensfun und stehen unter CC BY-SA 3.0. Immerse ist ein unabhängiges Projekt und gehört nicht zu Immich.
