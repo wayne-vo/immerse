@@ -252,10 +252,14 @@ export async function setFavorite(ids: string[], favorite: boolean) {
 }
 
 /** Adds photos to an album, or to a new one (name given). Returns the album name. */
-export async function addToAlbum(ids: string[], album: { id: string; name: string } | { newName: string }) {
+export async function addToAlbum(ids: string[], album: { id: string; name: string } | { newName: string; folderId?: string | null }) {
   let name: string;
   if ("newName" in album) {
-    const a = await api<{ id: string; name: string }>("/api/albums", { method: "POST", json: { name: album.newName, assetIds: ids } });
+    const a = await api<{ id: string; name: string }>("/api/albums", {
+      method: "POST",
+      json: { name: album.newName, assetIds: ids, folderId: album.folderId ?? null },
+    });
+    void qc.invalidateQueries({ queryKey: ["folders"] });
     name = a.name;
   } else {
     await api(`/api/albums/${album.id}/assets`, { method: "PUT", json: { assetIds: ids } });

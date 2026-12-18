@@ -147,6 +147,13 @@
   wie ein Verzeichnis: Klick auf den Namen öffnet ihn (Scope `folder`), `FolderContents` zeigt über dem Raster
   Übergeordneten Ordner, Unterordner und Alben als Kacheln, das Raster nur die Fotos ohne Album
   (`loosePhotoIds`: eigene Fotos minus Unterordner minus Fotos der Alben darin); Pfeil klappt nur auf/zu.
+  Neues Album (Seitenleiste, Ordner-Menü, Kachel „Neues Album“ im Ordner, „Zu Album hinzufügen“ mit neuem Namen):
+  `AlbumFolderChooser` wählt bzw. legt den Ordner an, vorgewählt = gerade geöffneter Ordner; `NewAlbumDialog` nimmt
+  die Auswahl mit. Fotos, die einem Album hinzugefügt werden, wandern in dessen Ordner (`tagAlbumAdditions`).
+  Immich schreibt jede Tag-Änderung in eine XMP-Begleitdatei und liest sie wieder ein (SidecarWrite →
+  AssetExtractMetadata); schnelle Folgeänderungen können entfernte Tags zurückbringen oder gelöschte neu anlegen.
+  Daher: Tags nie löschen, solange Fotos sie tragen (`deleteTag` nimmt sie erst ab), und Änderungen per
+  `verifyLater` (10/30/75 s) nachprüfen. Gleich in Intersphere.
   Umbenennen/Verschieben
   baut den Tag-Zweig neu (Immich kann Tags nicht umbenennen); Ordner auflösen verschiebt Alben, Unterordner und
   Fotos eine Ebene hoch. Tag-IDs ändern sich dabei → Zuordnung über Pfad bzw. Tags eines Albumfotos reparieren
