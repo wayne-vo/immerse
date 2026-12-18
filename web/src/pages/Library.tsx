@@ -31,7 +31,7 @@ import { pasteSettings } from "../lib/actions";
 import { getState, pruneSelection, selectClick, setState, targets, useApp, visibleAssets } from "../lib/store";
 import { BulkSection, PresetList, applyPreset, currentRecipeFromServer } from "../components/QuickPanel";
 import { Thumb } from "../components/Thumb";
-import { AlbumTree, ScopeItem } from "../components/Albums";
+import { AlbumTree, FolderContents, ScopeItem } from "../components/Albums";
 import { Button, cn, IconButton, Modal, Section, toast, Toggle } from "../components/ui";
 import { FlagButtons, Stars } from "../components/Cull";
 import { openCompare, openLoupe, restorePhotos, setFlag, setRating, trashRejected, undo } from "../lib/cull";
@@ -346,6 +346,7 @@ function Grid({ onCatalog, onPanel, panelOpen }: { onCatalog?: () => void; onPan
         )}
       </div>
       {inTrash ? <TrashBar /> : filterOpen && <FilterBar />}
+      {scope.kind === "folder" && !scope.all && <FolderContents id={scope.id} />}
       <div
         ref={ref}
         className="scroll-thin relative min-h-0 flex-1 overflow-y-auto"
@@ -416,7 +417,7 @@ function Grid({ onCatalog, onPanel, panelOpen }: { onCatalog?: () => void; onPan
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-muted">
             {inTrash ? <Trash2 className="size-8 text-subtle" /> : <Images className="size-8 text-subtle" />}
             <p>
-              {inTrash ? "Der Papierkorb ist leer" : "Keine Fotos"}
+              {inTrash ? "Der Papierkorb ist leer" : scope.kind === "folder" && !scope.all ? "Keine Fotos ohne Album in diesem Ordner" : "Keine Fotos"}
               {rawOnly ? " (Filter „Nur RAW“ ist an)" : ""}
             </p>
             {filtersActive(filters) && !!all.length && (

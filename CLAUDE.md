@@ -138,16 +138,20 @@
 - Album-Ordner = Immich-Tags (`server/src/folders.ts`): Ordner „Urlaub/2019“ = verschachtelter Tag, ganzer Tag-Baum
   wird als Ordner gezeigt (gleiche Struktur wie andere Apps am selben Immich). Immich kann Alben nicht taggen: In
   welchem Ordner ein Album liegt, entscheiden allein die Tags seiner Fotos (`placeAlbum`: der eigene, tiefste Tag,
-  den mindestens die Hälfte trägt; Gleichstand → zuletzt in Immerse gewählter Ordner, sonst ohne Ordner + `mixed`).
+  den mindestens die Hälfte trägt; Gleichstand → mehr gemeinsame Wörter mit dem Albumnamen, dann flacherer Ordner,
+  dann Pfad). Identisch halten mit Intersphere (`server/src/services/photoPlacement.ts`).
   `album_tags` merkt sich nur das Ergebnis. `syncSoon` liest das im Hintergrund neu (beim ersten Aufruf, dann
   höchstens alle 5 min, `syncing` → Oberfläche fragt nach) und taggt Albumfotos ganz ohne Ordner-Tag mit dem Ordner
   des Albums. Album verschieben = alle anderen Ordner-Tags von seinen Fotos ab (außer ein anderes Album in jenem
-  Ordner hält das Foto), neuen drauf – so ist ein Foto in genau einem Ordner, gleich in jeder App. Ordner zeigen
-  nur Unterordner und Alben, keine Fotos. Umbenennen/Verschieben
+  Ordner hält das Foto), neuen drauf – so ist ein Foto in genau einem Ordner, gleich in jeder App. Ein Ordner ist
+  wie ein Verzeichnis: Klick auf den Namen öffnet ihn (Scope `folder`), `FolderContents` zeigt über dem Raster
+  Übergeordneten Ordner, Unterordner und Alben als Kacheln, das Raster nur die Fotos ohne Album
+  (`loosePhotoIds`: eigene Fotos minus Unterordner minus Fotos der Alben darin); Pfeil klappt nur auf/zu.
+  Umbenennen/Verschieben
   baut den Tag-Zweig neu (Immich kann Tags nicht umbenennen); Ordner auflösen verschiebt Alben, Unterordner und
   Fotos eine Ebene hoch. Tag-IDs ändern sich dabei → Zuordnung über Pfad bzw. Tags eines Albumfotos reparieren
   (`repair`). Alte Tabellen `album_folders`/`album_folder_items` werden je Benutzer einmal in Tags umgewandelt.
-  Scope `folder` = alle Fotos des Tags inkl. Unterordner. Finalisieren übernimmt Alben und Tags des Originals. Import: `POST /api/import` (Rohdaten als Body, eine Datei je Request)
+  Scope `folder` mit `all` („Alle Fotos im Ordner“) = alle Fotos des Tags inkl. Unterordner. Finalisieren übernimmt Alben und Tags des Originals. Import: `POST /api/import` (Rohdaten als Body, eine Datei je Request)
   streamt nach `data/tmp` und lädt per `fs.openAsBlob` zu Immich hoch.
 - iOS-Web-App: `#status-strip` + `apple-mobile-web-app-status-bar-style=default` (wie Intersphere),
   `#root` polstert oben `--top-strip` und unten die Safe Area. Kein `<label>` um mehrere Buttons (Field).

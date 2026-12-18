@@ -170,24 +170,41 @@ export async function tagAlbumAdditions(albumId: string, ids: string[]) {
 /**
  * The tags on the photos are the only truth, so every app on the same Immich (and the Immich app itself) shows
  * the same structure without sharing anything else. An album lies in the folder whose tag most of its photos
- * carry as their own (deepest) tag – at least half of them. When two folders are equally strong, the folder it
- * was last filed into in Immerse wins; otherwise it stays without a folder and is reported as `mixed`.
- * `album_tags` only remembers the result (and decides ties).
+ * carry as their own (deepest) tag – at least half of them. Ties are settled the same way in every app: the
+ * folder whose name shares more words with the album name, then the shallower folder, then the path.
+ * Keep this identical to the other app's copy (Intersphere `services/photoPlacement.ts`).
+ * `album_tags` only remembers the result.
  */
-export function placeAlbum(size: number, counts: Map<string, number>, current: string | null): { tag: string | null; mixed: boolean } {
+export function placeAlbum(albumName: string, size: number, counts: Map<string, number>, tags: Map<string, Tag>): string | null {
   let best = 0;
   for (const n of counts.values()) best = Math.max(best, n);
-  if (!size || best * 2 < size) return { tag: null, mixed: false };
-  const top = [...counts].filter(([, n]) => n === best).map(([t]) => t);
-  if (top.length === 1) return { tag: top[0], mixed: false };
-  if (current && top.includes(current)) return { tag: current, mixed: false };
-  return { tag: null, mixed: true };
+  if (!size || best * 2 < size) return null;
+  const top = [...counts].filter(([, n]) => n === best).map(([id]) => id);
+  if (top.length === 1) return top[0];
+  const words = new Set(wordsOf(albumName));
+  const score = (id: string) => wordsOf(tags.get(id)?.name ?? "").filter((w) => words.has(w)).length;
+  const depth = (id: string) => (tags.get(id)?.value ?? "").split("/").length;
+  return top.sort((a, b) => score(b) - score(a) || depth(a) - depth(b) || (tags.get(a)?.value ?? "").localeCompare(tags.get(b)?.value ?? ""))[0];
+}
+
+const wordsOf = (s: string) =>
+  s
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter((w) => w.length > 1);
+
+/** A folder's own photos that are in none of the albums lying in it ("photos without an album"). */
+export async function loosePhotoIds(folderId: string): Promise<Set<string>> {
+  const all = await listTags();
+  const own = new Set(await tagAssetIds(folderId));
+  for (const k of all) if (k.parentId === folderId) for (const id of await tagAssetIds(k.id)) own.delete(id);
+  for (const r of rows()) if (r.tag_id === folderId) for (const id of await albumAssetIds(r.album_id)) own.delete(id);
+  return own;
 }
 
 const SYNC_EVERY = 5 * 60_000;
 const lastSync = new Map<number, number>();
 const syncing = new Set<number>();
-const mixedAlbums = new Map<number, string[]>();
 
 /**
  * Re-reads the placement of every album from the photos' tags (at most every five minutes, in the background).
@@ -216,10 +233,8 @@ function syncSoon(force = false) {
 
       const albums = await immichJson<ImmichAlbum[]>("/albums");
       const known = new Set(albums.map((a) => a.id));
-      const current = new Map(rows().map((r) => [r.album_id, r.tag_id]));
-      for (const albumId of current.keys()) if (!known.has(albumId)) setRow(albumId, null);
+      for (const r of rows()) if (!known.has(r.album_id)) setRow(r.album_id, null);
       const byId = new Map(all.map((t) => [t.id, t]));
-      const mixed: string[] = [];
       for (const a of albums) {
         const ids = await albumAssetIds(a.id);
         if (!ids.length) continue;
@@ -229,14 +244,12 @@ function syncSoon(force = false) {
           for (const id of ids) if (s.has(id)) n++;
           if (n) counts.set(tid, n);
         }
-        const place = placeAlbum(ids.length, counts, current.get(a.id) ?? null);
-        if (place.mixed) mixed.push(a.id);
-        const tag = place.tag ? byId.get(place.tag) ?? null : null;
+        const place = placeAlbum(a.albumName, ids.length, counts, byId);
+        const tag = place ? byId.get(place) ?? null : null;
         setRow(a.id, tag);
         const untagged = tag ? ids.filter((id) => !tagged.has(id)) : [];
         if (tag && untagged.length) await tagAssets(tag.id, untagged);
       }
-      mixedAlbums.set(user.id, mixed);
     } catch (e) {
       console.warn(`folders: sync for user ${user.id} failed: ${(e as Error).message}`);
     } finally {
@@ -352,7 +365,6 @@ export function folderRoutes(app: Hono) {
     return c.json({
       folders: all.map((t) => ({ id: t.id, parentId: t.parentId, name: t.name, path: t.value })),
       albums: Object.fromEntries(rows().map((r) => [r.album_id, r.tag_id])),
-      mixed: mixedAlbums.get(user) ?? [],
       syncing: syncing.has(user),
     });
   });

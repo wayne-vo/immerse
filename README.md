@@ -13,7 +13,8 @@ zurück nach Immich gelegt. Das RAW wandert danach in den Immich-Papierkorb.
 - **Ordner für Alben**: Alben in (verschachtelte) Ordner sortieren, per Ziehen oder über das ⋯-Menü.
   Ordner sind verschachtelte Immich-Tags („Urlaub/2019“). Ein Album liegt in dem Ordner, dessen Tag seine Fotos
   tragen – Alben, deren Fotos schon getaggt sind, erscheinen also von selbst im richtigen Ordner, und andere Apps
-  am selben Immich sehen dieselbe Struktur.
+  am selben Immich sehen dieselbe Struktur. Ein Ordner zeigt wie ein Verzeichnis seine Unterordner und Alben,
+  darunter die Fotos, die in keinem Album liegen.
 - **Import**: Fotos von Kamera, Speicherkarte oder Festplatte (Dateien, ganzer Ordner oder Ziehen ins
   Fenster) nach Immich hochladen – wahlweise nur in „Alle Fotos“, in ein vorhandenes oder ein neues Album
   (auch direkt in einen Ordner). RAW+JPEG-Paare: das JPEG kann weggelassen werden. Duplikate erkennt Immich.

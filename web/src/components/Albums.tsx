@@ -363,6 +363,11 @@ export function AlbumTree() {
     });
 
   const refresh = () => void qc.invalidateQueries({ queryKey: ["folders"] });
+  /** Opens a folder like a directory (sub-folders and albums above, photos without an album below) and unfolds it. */
+  const openFolder = (n: FolderNode) => {
+    setState({ scope: { kind: "folder", id: n.id, name: n.name }, selection: [] });
+    toggle(n.id, true);
+  };
   const assign = async (albumId: string, folderId: string | null) => {
     await api("/api/folders/assign", { method: "PUT", json: { albumIds: [albumId], folderId } });
     refresh();
@@ -396,7 +401,8 @@ export function AlbumTree() {
     { label: "In Ordner verschieben …", icon: <FolderInput />, onClick: () => setDialog({ kind: "moveAlbum", album: a, current: folderId }) },
   ];
   const folderItems = (n: FolderNode): RowItem[] => [
-    { label: "Alle Fotos im Ordner", icon: <Eye />, onClick: () => setState({ scope: { kind: "folder", id: n.id, name: n.name }, selection: [] }) },
+    { label: "Öffnen", icon: <FolderOpen />, onClick: () => openFolder(n) },
+    { label: "Alle Fotos im Ordner", icon: <Eye />, onClick: () => setState({ scope: { kind: "folder", id: n.id, name: n.name, all: true }, selection: [] }) },
     { label: "Neues Album hier …", icon: <BookImage />, onClick: () => setDialog({ kind: "newAlbum", folderId: n.id }) },
     { label: "Neuer Unterordner …", icon: <FolderPlus />, onClick: () => setDialog({ kind: "newFolder", parentId: n.id }) },
     { label: "Umbenennen …", icon: <Pencil />, onClick: () => setDialog({ kind: "rename", folder: n }) },
@@ -415,14 +421,8 @@ export function AlbumTree() {
     },
   ];
 
-  const mixed = new Set(folders.data?.mixed ?? []);
   const albumRow = (a: Album, folderId: string | null, depth: number) => (
-    <div
-      key={a.id}
-      draggable
-      onDragStart={(e) => e.dataTransfer.setData(DRAG_ALBUM, a.id)}
-      title={mixed.has(a.id) ? "Die Fotos liegen gleich oft in zwei Ordnern – in einen Ordner ziehen, um es festzulegen" : undefined}
-    >
+    <div key={a.id} draggable onDragStart={(e) => e.dataTransfer.setData(DRAG_ALBUM, a.id)}>
       <ScopeItem
         scope={{ kind: "album", id: a.id, name: a.name }}
         icon={<BookImage className="size-3.5 shrink-0" />}
@@ -460,10 +460,16 @@ export function AlbumTree() {
         >
           <button
             onClick={() => toggle(n.id)}
-            className="flex min-w-0 flex-1 items-center gap-1.5 py-1.5 text-left text-[12.5px] touch:py-2.5 touch:text-[15px]"
+            title={isOpen ? "Zuklappen" : "Aufklappen"}
+            className="flex shrink-0 items-center self-stretch py-1.5 touch:py-2.5"
             style={{ paddingLeft: 2 + n.depth * 14 }}
           >
             <ChevronRight className={cn("size-3.5 shrink-0 transition", isOpen && "rotate-90")} />
+          </button>
+          <button
+            onClick={() => openFolder(n)}
+            className="flex min-w-0 flex-1 items-center gap-1.5 py-1.5 pl-1.5 text-left text-[12.5px] touch:py-2.5 touch:text-[15px]"
+          >
             {isOpen ? <FolderOpen className="size-3.5 shrink-0" /> : <FolderIcon className="size-3.5 shrink-0" />}
             <span className="flex-1 truncate font-medium">{n.name}</span>
             <span className="text-[11px] text-subtle tabular-nums touch:text-[13px]">{n.count}</span>
@@ -689,5 +695,117 @@ export function AddToAlbumHost() {
         />
       </div>
     </Modal>
+  );
+}
+
+// ---- Folder contents above the grid ------------------------------------------------------
+
+/**
+ * A folder opened like a directory: its sub-folders and the albums lying in it as tiles above the grid,
+ * which then shows the folder's photos without an album (the same structure as in the other app on Immich).
+ */
+export function FolderContents({ id }: { id: string }) {
+  const albums = useAlbums();
+  const folders = useFolders();
+  const { nodes } = useMemo(() => buildTree(folders.data, albums.data ?? []), [folders.data, albums.data]);
+  const node = nodes.get(id);
+  if (!node) return null;
+  const parent = node.parentId !== null ? nodes.get(node.parentId) : undefined;
+  const open = (scope: Scope) => setState({ scope, selection: [] });
+  const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name, "de", { sensitivity: "base", numeric: true });
+  const list = [...node.albums].sort(byName);
+  if (!node.children.length && !list.length && !parent && !folders.data?.syncing) return null;
+  return (
+    <div className="shrink-0 border-b border-line">
+      <div className="scroll-thin flex gap-3 overflow-x-auto px-4 py-3 touch:px-3">
+        {parent && (
+          <Tile
+            title={`Zurück zu „${parent.name}“`}
+            label={parent.name}
+            sub="Übergeordneter Ordner"
+            icon={<FolderOpen className="size-7" strokeWidth={1.5} />}
+            onClick={() => open({ kind: "folder", id: parent.id, name: parent.name })}
+            muted
+          />
+        )}
+        {node.children.map((f) => (
+          <Tile
+            key={f.id}
+            label={f.name}
+            sub={`${f.children.length ? `${f.children.length} Ordner · ` : ""}${f.albums.length} ${f.albums.length === 1 ? "Album" : "Alben"}`}
+            icon={<FolderIcon className="size-8" strokeWidth={1.5} />}
+            onClick={() => open({ kind: "folder", id: f.id, name: f.name })}
+            menu={() => [
+              { heading: f.name },
+              { label: "Öffnen", icon: <FolderOpen />, onClick: () => open({ kind: "folder", id: f.id, name: f.name }) },
+              { label: "Alle Fotos im Ordner", icon: <Eye />, onClick: () => open({ kind: "folder", id: f.id, name: f.name, all: true }) },
+            ]}
+          />
+        ))}
+        {list.map((a) => (
+          <Tile
+            key={a.id}
+            label={a.name}
+            sub={`${a.count} Fotos`}
+            cover={a.cover}
+            badge
+            icon={<BookImage className="size-8" strokeWidth={1.5} />}
+            onClick={() => open({ kind: "album", id: a.id, name: a.name })}
+            menu={() => [
+              { heading: a.name },
+              { label: "Album öffnen", icon: <BookImage />, onClick: () => open({ kind: "album", id: a.id, name: a.name }) },
+            ]}
+          />
+        ))}
+        {folders.data?.syncing && (
+          <div className="flex shrink-0 items-center gap-1.5 self-center text-[12px] text-subtle">
+            <Loader2 className="size-3.5 animate-spin" /> Alben werden zugeordnet …
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function Tile({
+  label,
+  sub,
+  icon,
+  cover,
+  badge,
+  muted,
+  title,
+  onClick,
+  menu,
+}: {
+  label: string;
+  sub: string;
+  icon: ReactNode;
+  cover?: string | null;
+  /** Marks an album (vs. a folder). */
+  badge?: boolean;
+  muted?: boolean;
+  title?: string;
+  onClick: () => void;
+  menu?: () => MenuEntry[];
+}) {
+  return (
+    <button onClick={onClick} onContextMenu={menu ? onMenu(menu) : undefined} title={title ?? label} className="group w-28 shrink-0 text-left touch:w-32">
+      <div
+        className={cn(
+          "relative flex aspect-square items-center justify-center overflow-hidden rounded-lg bg-surface-2 text-subtle ring-1 ring-line transition group-hover:ring-accent",
+          muted && "bg-transparent ring-0 border border-dashed border-line",
+        )}
+      >
+        {cover ? <img src={`/api/assets/${cover}/thumb`} alt="" loading="lazy" draggable={false} className="size-full object-cover" /> : icon}
+        {badge && (
+          <span className="absolute top-1.5 left-1.5 flex items-center gap-1 rounded bg-black/65 px-1.5 py-0.5 text-[10.5px] font-medium text-white">
+            <BookImage className="size-3" /> Album
+          </span>
+        )}
+      </div>
+      <div className="mt-1.5 truncate text-[12.5px] font-medium text-fg touch:text-[14px]">{label}</div>
+      <div className="truncate text-[11px] text-subtle touch:text-[12.5px]">{sub}</div>
+    </button>
   );
 }
