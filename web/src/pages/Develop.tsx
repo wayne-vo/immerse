@@ -18,6 +18,7 @@ import {
   FlipHorizontal2,
   Loader2,
   Redo2,
+  RefreshCcw,
   RotateCcw,
   RotateCw,
   SplitSquareHorizontal,
@@ -42,7 +43,7 @@ import { MaskOverlay, type BrushOpts } from "../components/develop/MaskOverlay";
 import { MaskPanel, KIND_LABEL, KIND_SHORT, type MaskKind, type MaskOp, type MaskView, type PeoplePick } from "../components/develop/MaskPanel";
 import { activeMasks, maskLayer, maskSize, type MaskRasters } from "../lib/engine/mask";
 import { findMasks, loadMaskRasters, storeMask, union, type FoundMask } from "../lib/masks";
-import { onMenu, type MenuEntry } from "../components/Menu";
+import { onMenu, openMenu, type MenuEntry } from "../components/Menu";
 import { Stars } from "../components/Cull";
 import { aiStatus, extLeft, extStatus, lastExternal, loadPatch, loadPatches, maskUrl, removeArea, segment, strokeMask, type Patch } from "../lib/ai";
 import { AiOverlay, type AiStroke } from "../components/develop/AiOverlay";
@@ -54,7 +55,7 @@ import { Renderer } from "../lib/engine/renderer";
 import { loadSource, type Source } from "../lib/engine/source";
 import { PREFETCH_BUDGET, cachedRecipe, cachedSource, clearPrefetch, openSource, prefetchAround, rememberRecipe } from "../lib/engine/prefetch";
 import { getState, selectClick, setState, targets, useApp, visibleAssets } from "../lib/store";
-import { BulkSection, FinalizeSection, PresetList, TransferSection, presetGroups } from "../components/QuickPanel";
+import { FinalizeSection, PresetList, TransferButtons, presetGroups, useTransfer } from "../components/QuickPanel";
 import { Thumb } from "../components/Thumb";
 import { setFlag, setRating, undoAction } from "../lib/cull";
 import { Button, cn, IconButton, Section, Slider, toast } from "../components/ui";
@@ -90,11 +91,11 @@ const ASPECTS: [string, number][] = [
 type Panel = "edit" | "presets" | "crop" | "heal" | "mask" | "history" | "more" | "light" | "color" | "effects" | "detail" | "lens";
 type PhoneCat = "light" | "color" | "effects" | "detail" | "lens";
 const PHONE_CATS: [PhoneCat, string][] = [
+  ["lens", "Optik"],
   ["light", "Licht"],
   ["color", "Farbe"],
   ["effects", "Effekte"],
   ["detail", "Details"],
-  ["lens", "Optik"],
 ];
 
 const MODE_LABEL: Record<Spot["mode"], string> = { remove: "Entfernen", heal: "Reparieren", clone: "Kopieren", ai: "KI" };
@@ -121,6 +122,8 @@ export function Develop() {
   const [r, setR] = useState<Full>(full(null));
   const rRef = useRef(r);
   rRef.current = r;
+  // copy/paste/sync of settings, shown in the edit panels of every layout
+  const transfer = useTransfer(async () => compact(rRef.current));
   const [history, setHistory] = useState<HistEntry[]>([]);
   const [hIndex, setHIndex] = useState(0);
   const [src, setSrc] = useState<Source | null>(null);
@@ -1668,11 +1671,12 @@ export function Develop() {
           }
         />
       </div>
+      <TransferButtons t={transfer} className="border-b border-line p-3" />
+      {lensPanel(false)}
       <BasicPanel {...api_} onAuto={auto} />
       <CurvePanel {...api_} />
       <HslPanel {...api_} />
       <DetailPanel {...api_} />
-      {lensPanel(false)}
       <EffectsPanel {...api_} />
       <div className="flex gap-2 p-3">
         <Button size="sm" className="flex-1" disabled={idx <= 0} onClick={() => void previous()} title="Einstellungen des vorherigen Fotos übernehmen">
@@ -1761,14 +1765,7 @@ export function Develop() {
         }}
       />
     );
-    const more = (
-      <>
-        <FinalizeSection bare />
-        <div className="px-4 pt-3 text-[13px] font-semibold">Einstellungen übertragen</div>
-        <TransferSection bare getCurrentRecipe={async () => compact(rRef.current)} />
-        <div className="border-t border-line">{resetRow}</div>
-      </>
-    );
+    const more = <FinalizeSection bare />;
     const body = (p: Panel | null) => {
       switch (p) {
         case "light":
@@ -1802,6 +1799,10 @@ export function Develop() {
                   Automatisch
                 </Button>
               </div>
+              <TransferButtons t={transfer} className="px-4 pb-3" />
+              <TouchGroup id="lens" title="Optik" icon={<Focus className="size-5" />}>
+                {lensPanel(true)}
+              </TouchGroup>
               <TouchGroup id="light" title="Licht" icon={<Sun className="size-5" />}>
                 <LightBody {...api_} />
               </TouchGroup>
@@ -1813,9 +1814,6 @@ export function Develop() {
               </TouchGroup>
               <TouchGroup id="detail" title="Details" icon={<Triangle className="size-5" />}>
                 <DetailPanel {...api_} bare />
-              </TouchGroup>
-              <TouchGroup id="lens" title="Optik" icon={<Focus className="size-5" />}>
-                {lensPanel(true)}
               </TouchGroup>
               {resetRow}
             </>
@@ -1857,6 +1855,25 @@ export function Develop() {
         <IconButton title="Vorher/Nachher (oder Foto gedrückt halten)" active={before} onClick={() => setBefore(!before)}>
           <SplitSquareHorizontal className="size-5" />
         </IconButton>
+        {phone && panel === "edit" && (
+          <IconButton
+            title="Einstellungen kopieren / einfügen"
+            onClick={(e) => {
+              const b = (e.currentTarget as HTMLElement).getBoundingClientRect();
+              openMenu(b.right, b.bottom + 4, [
+                { heading: "Einstellungen" },
+                { label: "Kopieren …", icon: <ClipboardCopy />, disabled: !transfer.canCopy, onClick: transfer.copy },
+                { label: transfer.n > 1 ? `Einfügen (${transfer.n})` : "Einfügen", icon: <ClipboardPaste />, disabled: !transfer.canPaste, onClick: transfer.paste },
+                transfer.others.length > 0 && { label: `Synchronisieren (${transfer.others.length}) …`, icon: <RefreshCcw />, onClick: transfer.sync },
+                "-",
+                { label: "Wie vorheriges Foto", icon: <History />, disabled: idx <= 0, onClick: () => void previous() },
+                { label: "Alles zurücksetzen", icon: <RotateCcw />, onClick: () => commit("Zurückgesetzt", full(null)) },
+              ]);
+            }}
+          >
+            <ClipboardPaste className="size-5" />
+          </IconButton>
+        )}
         <InfoButton />
         {!phone && (
           <>
@@ -1903,7 +1920,7 @@ export function Develop() {
           <div className="relative flex min-h-0 flex-1 flex-col">{viewArea}</div>
           {panel === "edit" ? (
             <div className="shrink-0 border-t border-line bg-surface">
-              {phoneSheet && <div className="scroll-thin max-h-[38vh] overflow-y-auto pt-1">{body(phoneCat)}</div>}
+              {phoneSheet && <div className="sliders-inline scroll-thin max-h-[30vh] overflow-y-auto py-1">{body(phoneCat)}</div>}
               <div className={cn("no-scrollbar flex items-center justify-between overflow-x-auto px-1.5 py-2", phoneSheet && "border-t border-line")}>
                 <button onClick={auto} className={cn(chip, "text-muted active:bg-surface-2")}>
                   <Wand2 className="size-4" />
@@ -1922,7 +1939,7 @@ export function Develop() {
               </div>
             </div>
           ) : (
-            panel && <div className="scroll-thin max-h-[44vh] shrink-0 overflow-y-auto border-t border-line bg-surface pt-1">{body(panel)}</div>
+            panel && <div className="scroll-thin max-h-[36vh] shrink-0 overflow-y-auto border-t border-line bg-surface pt-1">{body(panel)}</div>
           )}
           <nav className="flex h-[64px] shrink-0 items-stretch border-t border-line bg-bg px-0.5">
             {tabs.map(([id, label, icon]) => (
@@ -1990,7 +2007,13 @@ export function Develop() {
     );
   }
 
-  if (layout !== "desktop") return touchLayout();
+  if (layout !== "desktop")
+    return (
+      <>
+        {touchLayout()}
+        {transfer.dialogs}
+      </>
+    );
 
   return (
     <div className="flex h-full flex-col">
@@ -2049,7 +2072,7 @@ export function Develop() {
                 ))}
             </div>
           </Section>
-          <BulkSection getCurrentRecipe={async () => compact(rRef.current)} />
+          <FinalizeSection />
         </aside>
 
         {/* centre */}
@@ -2104,6 +2127,7 @@ export function Develop() {
         <aside className="scroll-thin w-80 shrink-0 overflow-y-auto border-l border-line bg-surface/40">{tool === "mask" ? maskPanel : editPanel}</aside>
       </div>
       <Filmstrip />
+      {transfer.dialogs}
     </div>
   );
 }

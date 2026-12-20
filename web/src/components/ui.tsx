@@ -224,14 +224,14 @@ export function Slider({
   const changed = Math.abs(value - def) > 1e-9;
   return (
     <div
-      className={cn("group py-[3px] touch:py-1.5", disabled && "pointer-events-none opacity-40")}
+      className={cn("slider group py-[3px] touch:py-1.5", disabled && "pointer-events-none opacity-40")}
       onContextMenu={onMenu(() => [
         { heading: `${label}: ${shown}` },
         { label: "Zurücksetzen", icon: <RotateCcw />, disabled: !changed, onClick: reset },
         { label: "Wert eingeben …", icon: <SquarePen />, onClick: () => setEditing(String(round(value, step))) },
       ])}
     >
-      <div className="flex items-center justify-between text-[12px] touch:text-[15px]">
+      <div className="slider-head flex items-center justify-between text-[12px] touch:text-[15px]">
         <button type="button" onDoubleClick={reset} className={cn("truncate text-left", changed ? "text-fg" : "text-muted")} title="Doppelklick: zurücksetzen">
           {label}
         </button>

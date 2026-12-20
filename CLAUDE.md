@@ -9,8 +9,11 @@
   und phone (Schublade + untere Werkzeugleiste). Touch-Größen per Tailwind-Variante `touch:`
   (pointer: coarse); Änderungen an Reglern/Panels in allen drei Layouts prüfen (Playwright „iPad Pro 11 landscape“,
   „iPhone 15 Pro“). Telefon im Entwickeln: feste untere Leiste (Bearbeiten, Presets, Freistellen,
-  Reparieren, Masken, Verlauf, Finalisieren); „Bearbeiten“ zeigt darüber eine Kategorie-Zeile (Auto, Licht, Farbe, Effekte, Details,
-  Optik) und die Regler nur einer Kategorie (`phoneCat`, aktive nochmal antippen = einklappen).
+  Reparieren, Masken, Verlauf, Finalisieren); „Bearbeiten“ zeigt darüber eine Kategorie-Zeile (Auto, Optik, Licht, Farbe, Effekte,
+  Details) und die Regler nur einer Kategorie (`phoneCat`, aktive nochmal antippen = einklappen). Das Regler-Blatt ist niedrig
+  (`max-h-[30vh]`) und zeigt Regler einzeilig (`.sliders-inline`: Name, Regler, Wert), damit das Foto sichtbar bleibt.
+  Objektivkorrektur/Optik steht in allen Layouts als erste Gruppe. Kopieren/Einfügen/Synchronisieren gehört zu „Bearbeiten“
+  (`useTransfer`/`TransferButtons`: Desktop rechts unter dem Histogramm, iPad unter „Automatisch“, iPhone Knopf in der Kopfzeile).
 - Zoom im Entwickeln: CSS-Transform (`zv` = Faktor zu „Einpassen“ + Verschiebung) auf der Fotobox, Canvas rendert in
   Zweierpotenzen mit (`renderZ`, max. Quellauflösung). Overlays darin rechnen über `getBoundingClientRect` zurück und
   teilen Strichstärken durch den Zoom. Trackpad-Pinch: Safari/iPad liefert nur `gesturestart/-change/-end` (Faktor `scale`,
