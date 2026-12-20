@@ -160,8 +160,8 @@ export function BulkSection({ getCurrentRecipe }: { getCurrentRecipe: () => Prom
   );
 }
 
-/** Copy/paste/sync/reset of develop settings for the selection ("Einstellungen übertragen"). */
-export function TransferSection({ getCurrentRecipe, bare, extra }: { getCurrentRecipe: () => Promise<Recipe | null>; bare?: boolean; extra?: React.ReactNode }) {
+/** Copy/paste/sync state and dialogs for the selection; `dialogs` must be rendered once. */
+export function useTransfer(getCurrentRecipe: () => Promise<Recipe | null>) {
   const selection = useApp((s) => s.selection);
   const current = useApp((s) => s.current);
   const clipboard = useApp((s) => s.clipboard);
@@ -169,43 +169,8 @@ export function TransferSection({ getCurrentRecipe, bare, extra }: { getCurrentR
   const [syncOpen, setSyncOpen] = useState(false);
   const n = selection.length || (current ? 1 : 0);
   const others = selection.filter((id) => id !== current);
-
-  const content = (
+  const dialogs = (
     <>
-      <p className="mb-2.5 text-[12px] leading-snug text-subtle">Bearbeitung eines Fotos auf andere übernehmen. Wirkt auf alle ausgewählten Fotos.</p>
-      <div className="grid grid-cols-2 gap-1.5">
-        <Button size="sm" icon={<ClipboardCopy className="size-3.5" />} disabled={!current} onClick={() => setCopyOpen(true)} title="⌘⇧C">
-          Kopieren…
-        </Button>
-        <Button size="sm" icon={<ClipboardPaste className="size-3.5" />} disabled={!clipboard || !n} onClick={() => void pasteSettings(targets())} title="⌘⇧V">
-          Einfügen{n > 1 ? ` (${n})` : ""}
-        </Button>
-        <Button
-          size="sm"
-          icon={<RefreshCcw className="size-3.5" />}
-          disabled={!current || !others.length}
-          onClick={() => setSyncOpen(true)}
-          className="col-span-2"
-          title="Einstellungen des aktiven Fotos auf die übrige Auswahl übertragen"
-        >
-          Synchronisieren{others.length ? ` (${others.length})` : ""}…
-        </Button>
-        <Button
-          size="sm"
-          variant="ghost"
-          disabled={!n}
-          className="col-span-2"
-          onClick={() => {
-            const t = targets();
-            if (t.length > 1 && !confirm(`Bearbeitung von ${t.length} Fotos zurücksetzen?`)) return;
-            void resetMany(t);
-          }}
-        >
-          Zurücksetzen{n > 1 ? ` (${n})` : ""}
-        </Button>
-      </div>
-      {extra}
-
       <GroupDialog
         open={copyOpen}
         title="Einstellungen kopieren"
@@ -231,6 +196,87 @@ export function TransferSection({ getCurrentRecipe, bare, extra }: { getCurrentR
           toast(`Auf ${others.length} Fotos übertragen`, "success");
         }}
       />
+    </>
+  );
+  return {
+    n,
+    others,
+    canCopy: !!current,
+    canPaste: !!clipboard && n > 0,
+    copy: () => setCopyOpen(true),
+    paste: () => void pasteSettings(targets()),
+    sync: () => setSyncOpen(true),
+    dialogs,
+  };
+}
+export type Transfer = ReturnType<typeof useTransfer>;
+
+/** Compact copy/paste(/sync) buttons for the edit panels; the caller renders `t.dialogs`. */
+export function TransferButtons({ t, className }: { t: Transfer; className?: string }) {
+  return (
+    <div className={cn("grid grid-cols-2 gap-1.5", className)}>
+      <Button size="sm" icon={<ClipboardCopy className="size-3.5" />} disabled={!t.canCopy} onClick={t.copy} title="Einstellungen kopieren (⌘⇧C)">
+        Kopieren…
+      </Button>
+      <Button size="sm" icon={<ClipboardPaste className="size-3.5" />} disabled={!t.canPaste} onClick={t.paste} title="Einstellungen einfügen (⌘⇧V)">
+        Einfügen{t.n > 1 ? ` (${t.n})` : ""}
+      </Button>
+      {t.others.length > 0 && (
+        <Button
+          size="sm"
+          icon={<RefreshCcw className="size-3.5" />}
+          onClick={t.sync}
+          className="col-span-2"
+          title="Einstellungen des aktiven Fotos auf die übrige Auswahl übertragen"
+        >
+          Synchronisieren ({t.others.length})…
+        </Button>
+      )}
+    </div>
+  );
+}
+
+/** Copy/paste/sync/reset of develop settings for the selection ("Einstellungen übertragen"). */
+export function TransferSection({ getCurrentRecipe, bare, extra }: { getCurrentRecipe: () => Promise<Recipe | null>; bare?: boolean; extra?: React.ReactNode }) {
+  const t = useTransfer(getCurrentRecipe);
+  const { n, others } = t;
+
+  const content = (
+    <>
+      <p className="mb-2.5 text-[12px] leading-snug text-subtle">Bearbeitung eines Fotos auf andere übernehmen. Wirkt auf alle ausgewählten Fotos.</p>
+      <div className="grid grid-cols-2 gap-1.5">
+        <Button size="sm" icon={<ClipboardCopy className="size-3.5" />} disabled={!t.canCopy} onClick={t.copy} title="⌘⇧C">
+          Kopieren…
+        </Button>
+        <Button size="sm" icon={<ClipboardPaste className="size-3.5" />} disabled={!t.canPaste} onClick={t.paste} title="⌘⇧V">
+          Einfügen{n > 1 ? ` (${n})` : ""}
+        </Button>
+        <Button
+          size="sm"
+          icon={<RefreshCcw className="size-3.5" />}
+          disabled={!t.canCopy || !others.length}
+          onClick={t.sync}
+          className="col-span-2"
+          title="Einstellungen des aktiven Fotos auf die übrige Auswahl übertragen"
+        >
+          Synchronisieren{others.length ? ` (${others.length})` : ""}…
+        </Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={!n}
+          className="col-span-2"
+          onClick={() => {
+            const ids = targets();
+            if (ids.length > 1 && !confirm(`Bearbeitung von ${ids.length} Fotos zurücksetzen?`)) return;
+            void resetMany(ids);
+          }}
+        >
+          Zurücksetzen{n > 1 ? ` (${n})` : ""}
+        </Button>
+      </div>
+      {extra}
+      {t.dialogs}
     </>
   );
   if (bare) return <div className="px-4 py-3">{content}</div>;
