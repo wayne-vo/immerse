@@ -7,12 +7,17 @@ FROM python:3.11-slim
 ENV PIP_NO_CACHE_DIR=1 PYTHONUNBUFFERED=1 \
     XDG_CACHE_HOME=/models HF_HOME=/models/huggingface TORCH_HOME=/models/torch
 ARG IOPAINT_VERSION=1.6.0
-RUN pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu \
- && pip install "iopaint==${IOPAINT_VERSION}" \
+# Every package is pinned (constraints.txt): a rebuild, e.g. after a new base image, must not pull newer versions.
+# torch 2.16 removed torch.jit.script, which SAM 2 needs -> IOPaint crashed on every start.
+COPY constraints.txt /app/constraints.txt
+RUN pip install -c /app/constraints.txt torch torchvision --index-url https://download.pytorch.org/whl/cpu \
+ && pip install -c /app/constraints.txt "iopaint==${IOPAINT_VERSION}" \
  # headless OpenCV: no GUI libraries needed in the container
- && pip uninstall -y opencv-python && pip install opencv-python-headless \
+ && pip uninstall -y opencv-python && pip install -c /app/constraints.txt opencv-python-headless \
  # automatic selections for masks (segment.py)
- && pip install onnxruntime scipy
+ && pip install -c /app/constraints.txt onnxruntime scipy \
+ # fail the build (old image keeps running) instead of a container that crashes on start
+ && python -c "import torch; torch.jit.script; from iopaint.plugins.segment_anything2.utils.transforms import SAM2Transforms; SAM2Transforms(1024, 0.0); import cv2, onnxruntime, scipy"
 VOLUME /models
 COPY segment.py /app/segment.py
 EXPOSE 8080 8081
