@@ -18,15 +18,17 @@ export interface RenderOptions {
   type?: "image/jpeg" | "image/png";
   /** JPEG quality 1–100. */
   quality?: number;
+  /** Largest source edge to develop (memory limit of phones/tablets); default: no limit. */
+  maxSource?: number;
   onStep?: (s: string) => void;
 }
 
 /** Renders a photo with its recipe into an image file, in full size or scaled down. */
 export async function renderImage(id: string, recipe: Recipe | null, opt: RenderOptions = {}): Promise<Blob> {
-  const { onStep, longEdge = 0, type = "image/jpeg", quality = 92 } = opt;
+  const { onStep, longEdge = 0, type = "image/jpeg", quality = 92, maxSource = 100000 } = opt;
   const r = full(recipe);
   // A smaller result often fits into the editing copy (RAW: half size) – much faster than developing in full.
-  let src = longEdge ? await loadSource(id, "half", 100000) : null;
+  let src = longEdge ? await loadSource(id, "half", maxSource) : null;
   let origLong = 0;
   if (src?.reduced) {
     const info = await api<AssetInfo>(`/api/assets/${id}/info`).catch(() => null);
@@ -36,8 +38,12 @@ export async function renderImage(id: string, recipe: Recipe | null, opt: Render
   }
   if (!src) {
     onStep?.("Entwickle in voller Größe");
-    src = await loadSource(id, "full", 100000);
-    origLong = 0;
+    const s = await loadSource(id, "full", maxSource);
+    if (s.reduced) {
+      const info = await api<AssetInfo>(`/api/assets/${id}/info`).catch(() => null);
+      origLong = Math.max(info?.width ?? 0, info?.height ?? 0, s.w, s.h);
+    } else origLong = 0;
+    src = s;
   }
   let data = src.data;
   if (r.spots.length) {

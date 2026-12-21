@@ -16,6 +16,7 @@ import {
   saveShareOptions,
   savedRecipe,
   shareFiles,
+  SHARE_MAX_EDGE,
   SIZES,
   uniqueNames,
   zipFiles,
@@ -71,7 +72,9 @@ type Phase = { kind: "setup" } | { kind: "work"; done: number; step: string } | 
 
 function ShareDialog({ ids, live, onClose }: { ids: string[]; live?: Live; onClose: () => void }) {
   const assets = useApp((s) => s.assets);
-  const touch = useLayout() !== "desktop";
+  const layout = useLayout();
+  const touch = layout !== "desktop";
+  const cap = SHARE_MAX_EDGE[layout];
   const [o, setO] = useState<ShareOptions>(loadShareOptions);
   const [custom, setCustom] = useState(() => !SIZES.some((s) => s.edge === loadShareOptions().longEdge));
   const [phase, setPhase] = useState<Phase>({ kind: "setup" });
@@ -97,7 +100,7 @@ function ShareDialog({ ids, live, onClose }: { ids: string[]; live?: Live; onClo
       step("Lade Bearbeitung");
       try {
         const recipe = live && id in live ? live[id] : await savedRecipe(id);
-        files.push(await exportPhoto(id, recipe, o, step));
+        files.push(await exportPhoto(id, recipe, o, step, cap));
       } catch (e) {
         failed++;
         toast(`${names.get(id) ?? "Foto"}: ${(e as Error).message}`, "error");
@@ -239,6 +242,11 @@ function ShareDialog({ ids, live, onClose }: { ids: string[]; live?: Live; onClo
               }
             }}
           />
+          {touch && (!o.longEdge || o.longEdge > cap) && (
+            <p className="mt-1 text-[11.5px] text-subtle touch:text-[13px]">
+              Auf diesem Gerät höchstens {cap} px (mehr schafft der Speicher des Browsers nicht). Größer geht am Computer.
+            </p>
+          )}
           {custom && (
             <div className="mt-2 flex items-center gap-2 text-[12px] text-subtle touch:text-[14px]">
               <Input
