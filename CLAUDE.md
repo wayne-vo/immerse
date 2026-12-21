@@ -120,6 +120,12 @@
 - Papierkorb: Katalog-Eintrag „Papierkorb“ (Scope `trash`, Suche mit `withDeleted` + `trashedAfter`, ohne `visibility`).
   Nur Ansehen + Wiederherstellen (`POST /api/assets/restore` → Immich `/trash/restore/assets`, setzt `finalized.trashed`
   zurück); kein endgültiges Löschen in Immerse. Frist aus Immich `/server/config` `trashDays`. Antippen öffnet hier die Lupe.
+- Teilen (`components/ShareDialog.tsx`, `lib/share.ts`, Server `share.ts`): `openShare(ids, live?)` von überall
+  (`ShareHost` in `App.tsx`, Foto-Menü, Teilen-Knopf im Entwickeln, ⌘⇧E, Seitenleiste). Ändert nichts in Immich.
+  Browser rendert per `renderImage` (verkleinert ggf. aus der Bearbeitungskopie, halbiert stufenweise), JPEG direkt in
+  der gewählten Qualität, sonst PNG; `POST /api/share/:id` wandelt per sharp in WebP/AVIF/TIFF (sRGB-Profil) und
+  kopiert Metadaten mit exiftool (alle / ohne Ort = GPS danach löschen, `--GPS:all` wirkt nicht / keine).
+  `navigator.share` erst im Klick auf „Teilen …“ (Nutzeraktion), mehrere Dateien ohne Teilen-Menü als ZIP.
 - Finalisieren: `openFinalize(ids)` öffnet den Dialog von überall (`FinalizeHost` in `App.tsx`), auch über das Foto-Kontextmenü.
   Seitenleiste: Abschnitte „Einstellungen übertragen“ (`TransferSection`) und „Finalisieren“ (`FinalizeSection`); auf
   iPad/iPhone heißt der Tab „Finalisieren“ (früher „Mehr“). Auswahl mit ⌘/Strg/Umschalt auch im Touch-Layout (iPad-Tastatur).

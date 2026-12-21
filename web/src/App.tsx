@@ -2,10 +2,11 @@ import { useEffect } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ImagePlus, Loader2, Settings as SettingsIcon } from "lucide-react";
 import { api, type AuthState, type Status } from "./lib/api";
-import { setState, useApp } from "./lib/store";
+import { getState, setState, useApp } from "./lib/store";
 import { useScopeAssets } from "./lib/assets";
 import { FinalizeHost, JobsPanel, SettingsDialog } from "./components/dialogs";
 import { InfoHost, toggleInfo } from "./components/PhotoInfo";
+import { openShare, ShareHost } from "./components/ShareDialog";
 import { Button, cn, IconButton, Toaster } from "./components/ui";
 import { ImportDialog, openImport } from "./components/ImportDialog";
 import { useLayout } from "./lib/layout";
@@ -61,6 +62,17 @@ function Shell() {
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
       if ((e.target as HTMLElement)?.closest("input, textarea, [contenteditable]")) return;
+      // ⌘⇧E = share / export (the editor handles it itself, with the recipe not saved yet)
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === "e") {
+        const s = getState();
+        if (s.module === "develop") return;
+        const ids = s.selection.length ? s.selection : s.current ? [s.current] : [];
+        if (ids.length) {
+          e.preventDefault();
+          openShare(ids);
+        }
+        return;
+      }
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.key === "g") setState({ module: "library", view: "grid" });
       if (e.key === "d") setState((s) => (s.current ? { module: "develop", view: "grid" } : {}));
@@ -142,6 +154,7 @@ function Shell() {
       <JobsPanel />
       <FinalizeHost />
       <InfoHost />
+      <ShareHost />
       <ImportDialog />
       <Toaster />
     </div>

@@ -64,6 +64,9 @@ Vorschaubilder und Einstellungen.
   Presets mit Gruppen.
 - **Finalisieren** (auch viele auf einmal): JPEG in voller Auflösung mit dem EXIF des Originals, als neues Foto
   nach Immich mit denselben Alben, Ordnern, Favorit, Bewertung und Beschreibung; das Original in den Papierkorb.
+- **Teilen** (⌘⇧E, Teilen-Knopf im Entwickeln, Foto-Menü): die aktuelle Bearbeitung als Datei, ohne Immich zu
+  ändern – JPEG, PNG, WebP, AVIF oder TIFF, Originalgröße oder lange Kante 4096/2048/1080/eigene, Qualität,
+  Metadaten alle/ohne Ort/keine. Auf iPhone/iPad über das Teilen-Menü des Geräts, sonst als Download (mehrere als ZIP).
 
 ### iPad und iPhone
 - Eigene Touch-Ansichten: iPad mit Werkzeugleiste rechts und Filmstreifen, iPhone mit fester Leiste unten

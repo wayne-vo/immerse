@@ -2,7 +2,7 @@
  * Context menu for photos (right click, or press and hold on the iPad/iPhone) instead of the browser's
  * "save image / share / copy" menu. Used by the grid, filmstrip, loupe, compare and the series overview.
  */
-import { ArchiveRestore, BookMinus, BookPlus, CheckSquare, Heart, HeartOff, Trash2, ClipboardCopy, ClipboardPaste, Columns2, ExternalLink, Flag, FlagOff, Info, Layers, Maximize, RotateCcw, Send, SlidersHorizontal, Undo2 } from "lucide-react";
+import { ArchiveRestore, BookMinus, BookPlus, CheckSquare, Heart, HeartOff, Trash2, ClipboardCopy, ClipboardPaste, Columns2, ExternalLink, Flag, FlagOff, Info, Layers, Maximize, RotateCcw, Send, Share2, SlidersHorizontal, Undo2 } from "lucide-react";
 import { api, type AssetInfo } from "../lib/api";
 import { copySettings, DEFAULT_COPY_GROUPS, fetchRecipes, pasteSettings, resetMany } from "../lib/actions";
 import { openCompare, openLoupe, openSeries, removeFromAlbum, restorePhotos, setFavorite, setFlag, setRating, trashPhotos } from "../lib/cull";
@@ -12,6 +12,7 @@ import { getState, setState, visibleAssets } from "../lib/store";
 import { Stars } from "./Cull";
 import { openFinalize } from "./dialogs";
 import { openInfo } from "./PhotoInfo";
+import { openShare } from "./ShareDialog";
 import { toast } from "./ui";
 import { openMenu, useLongPress, type MenuEntry } from "./Menu";
 
@@ -140,6 +141,12 @@ export function photoEntries(id: string): MenuEntry[] {
       onClick: () => confirm(many ? `Bearbeitung von ${ids.length} Fotos zurücksetzen?` : "Bearbeitung zurücksetzen?") && resetMany(ids),
     },
     "-",
+    {
+      label: many ? `Teilen (${ids.length}) …` : "Teilen …",
+      icon: <Share2 />,
+      hint: "⌘⇧E",
+      onClick: () => openShare(ids),
+    },
     {
       label: many ? `Finalisieren (${ids.length}) …` : "Finalisieren …",
       icon: <Send />,

@@ -4,7 +4,7 @@
  */
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ClipboardCopy, ClipboardPaste, Pencil, Plus, RefreshCcw, Send, Trash2, Wand2 } from "lucide-react";
+import { ClipboardCopy, ClipboardPaste, Pencil, Plus, RefreshCcw, Send, Share2, Trash2, Wand2 } from "lucide-react";
 import { onMenu } from "./Menu";
 import { api, type Preset } from "../lib/api";
 import { applyToMany, copySettings, fetchRecipes, pasteSettings, resetMany } from "../lib/actions";
@@ -12,6 +12,7 @@ import { GROUPS, type Group, type Recipe } from "../lib/engine/recipe";
 import { getState, targets, useApp } from "../lib/store";
 import { useLayout } from "../lib/layout";
 import { GroupDialog, openFinalize } from "./dialogs";
+import { openShare } from "./ShareDialog";
 import { Button, cn, Input, Modal, Section, toast } from "./ui";
 
 export function usePresets() {
@@ -302,6 +303,10 @@ export function FinalizeSection({ bare }: { bare?: boolean }) {
       <Button variant="primary" size="md" className="mt-3 w-full" icon={<Send className="size-4" />} disabled={!n} onClick={() => openFinalize(targets())}>
         {n > 1 ? `${n} Fotos finalisieren` : "Foto finalisieren"}
       </Button>
+      <Button variant="secondary" size="md" className="mt-2 w-full" icon={<Share2 className="size-4" />} disabled={!n} onClick={() => openShare(targets())}>
+        {n > 1 ? `${n} Fotos teilen …` : "Foto teilen …"}
+      </Button>
+      <p className="mt-1.5 text-[11px] leading-snug text-subtle">Teilen erstellt nur eine Datei (JPEG, PNG, WebP, AVIF, TIFF), ohne Immich zu ändern.</p>
       <p className="mt-2 text-[11px] text-subtle">
         {touch
           ? "Mehrere Fotos: in der Bibliothek „Auswählen“ und antippen, mit Tastatur ⌘ bzw. Umschalt gedrückt halten und tippen."
