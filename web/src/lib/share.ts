@@ -40,6 +40,12 @@ export const META: { id: ShareMeta; label: string; hint: string }[] = [
   { id: "none", label: "Keine", hint: "Die Datei enthält keine Metadaten." },
 ];
 
+/**
+ * Largest edge a device can render without the browser running out of memory (iOS reloads the page then).
+ * Same limits as the full-resolution view in the editor.
+ */
+export const SHARE_MAX_EDGE = { phone: 4096, tablet: 6144, desktop: 100000 } as const;
+
 const KEY = "immerse.share";
 export const DEFAULT_SHARE: ShareOptions = { format: "jpeg", quality: 90, longEdge: 0, meta: "nogps" };
 
@@ -55,10 +61,10 @@ export function saveShareOptions(o: ShareOptions) {
 }
 
 /** Renders one photo and lets the server turn it into the requested file. */
-export async function exportPhoto(id: string, recipe: Recipe | null, o: ShareOptions, onStep?: (s: string) => void): Promise<File> {
+export async function exportPhoto(id: string, recipe: Recipe | null, o: ShareOptions, onStep?: (s: string) => void, maxSource?: number): Promise<File> {
   // JPEG is encoded at the chosen quality right away, everything else goes lossless to the server.
   const type = o.format === "jpeg" ? "image/jpeg" : "image/png";
-  const img = await renderImage(id, recipe, { longEdge: o.longEdge, type, quality: o.quality, onStep });
+  const img = await renderImage(id, recipe, { longEdge: o.longEdge, type, quality: o.quality, onStep, maxSource });
   onStep?.(o.format === "jpeg" || o.format === "png" ? "Übernehme Metadaten" : `Wandle in ${label(o.format)} um`);
   const q = new URLSearchParams({ format: o.format, quality: String(o.quality), meta: o.meta });
   const res = await fetch(`/api/share/${id}?${q}`, { method: "POST", headers: { "content-type": type }, body: img });

@@ -126,6 +126,7 @@
   der gewählten Qualität, sonst PNG; `POST /api/share/:id` wandelt per sharp in WebP/AVIF/TIFF (sRGB-Profil) und
   kopiert Metadaten mit exiftool (alle / ohne Ort = GPS danach löschen, `--GPS:all` wirkt nicht / keine).
   `navigator.share` erst im Klick auf „Teilen …“ (Nutzeraktion), mehrere Dateien ohne Teilen-Menü als ZIP.
+  Quelle je Layout gedeckelt (`SHARE_MAX_EDGE`: Telefon 4096, Tablet 6144), sonst lädt iOS die Seite neu (Speicher).
 - Finalisieren: `openFinalize(ids)` öffnet den Dialog von überall (`FinalizeHost` in `App.tsx`), auch über das Foto-Kontextmenü.
   Seitenleiste: Abschnitte „Einstellungen übertragen“ (`TransferSection`) und „Finalisieren“ (`FinalizeSection`); auf
   iPad/iPhone heißt der Tab „Finalisieren“ (früher „Mehr“). Auswahl mit ⌘/Strg/Umschalt auch im Touch-Layout (iPad-Tastatur).
