@@ -337,16 +337,18 @@ export function Develop() {
     }
     setSrc(null);
     setHist(null);
-    setLoading({ p: 0, text: "Lade Einstellungen" });
+    const a = getState().assets.find((x) => x.id === id);
+    setLoading({ p: 0, text: a?.raw ? "Entwickle RAW" : "Lade Bild" });
     (async () => {
       try {
+        // pixels and recipe at the same time
+        const pending = openSource(id, PREVIEW_EDGE, ctrl.signal, (p) => p > 0 && setLoading({ p, text: "Übertrage" }));
+        pending.catch(() => {});
         const rec = (await api<{ recipe: Record<string, unknown> | null }>(`/api/recipes/${id}`)).recipe;
         if (ctrl.signal.aborted) return;
         rememberRecipe(id, rec);
         apply(rec);
-        const a = getState().assets.find((x) => x.id === id);
-        setLoading({ p: 0, text: a?.raw ? "Entwickle RAW" : "Lade Bild" });
-        const s = await openSource(id, PREVIEW_EDGE, ctrl.signal, (p) => p > 0 && setLoading({ p, text: "Übertrage" }));
+        const s = await pending;
         if (ctrl.signal.aborted) return;
         setSrc(s);
         setLoading(null);

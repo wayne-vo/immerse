@@ -1,7 +1,7 @@
 /**
  * Loads the pixels of a photo as linear RGB floats.
- *  RAW: the server develops it with LibRaw (dcraw_emu) and sends a 16-bit PPM (linear ProPhoto RGB,
- *  big-endian). It is converted to linear sRGB primaries here, unclipped: colours outside sRGB keep
+ *  RAW: the server develops it with LibRaw (dcraw_emu) and sends linear ProPhoto RGB, 16 bit, in a packed
+ *  lossless format (IMZ1, see server develop.ts; a 16-bit PPM where the browser cannot inflate). It is converted to linear sRGB primaries here, unclipped: colours outside sRGB keep
  *  negative components, and the renderer maps them into the display gamut smoothly.
  *  Other images: decoded by the browser, sRGB → linear.
  */
@@ -91,8 +91,55 @@ const SRGB_TO_LINEAR = (() => {
   return t;
 })();
 
+const canInflate = typeof DecompressionStream !== "undefined";
+
+async function inflate(part: Uint8Array): Promise<Uint8Array> {
+  const stream = new Blob([part as BlobPart]).stream().pipeThrough(new DecompressionStream("deflate"));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+
+/**
+ * IMZ1 (see the server's runDcrawPacked) → linear sRGB floats, unclipped: undo the left-neighbour
+ * differences and convert from ProPhoto primaries in one pass.
+ */
+async function unpackImz(buf: ArrayBuffer): Promise<{ w: number; h: number; data: Float32Array }> {
+  let bytes: Uint8Array | null = new Uint8Array(buf);
+  const head = new TextDecoder().decode(bytes.subarray(0, Math.min(64, bytes.length)));
+  const m = /^IMZ1\n(\d+) (\d+)\n(\d+)\n/.exec(head);
+  if (!m) throw new Error("Unbekanntes Format der RAW-Entwicklung");
+  const w = Number(m[1]);
+  const h = Number(m[2]);
+  const loLen = Number(m[3]);
+  const start = m[0].length;
+  const [lo, hi] = await Promise.all([inflate(bytes.subarray(start, start + loLen)), inflate(bytes.subarray(start + loLen))]);
+  bytes = null;
+  const n = w * h * 3;
+  if (lo.length !== n || hi.length !== n) throw new Error("RAW-Übertragung unvollständig");
+  const out = new Float32Array(n);
+  const inv = 1 / 65535;
+  const [m0, m1, m2] = PROPHOTO_TO_SRGB;
+  const rw = w * 3;
+  for (let y = 0, i = 0; y < h; y++) {
+    let p0 = 0;
+    let p1 = 0;
+    let p2 = 0;
+    for (const end = i + rw; i < end; i += 3) {
+      p0 = (p0 + (lo[i] | (hi[i] << 8))) & 0xffff;
+      p1 = (p1 + (lo[i + 1] | (hi[i + 1] << 8))) & 0xffff;
+      p2 = (p2 + (lo[i + 2] | (hi[i + 2] << 8))) & 0xffff;
+      const r = p0 * inv;
+      const g = p1 * inv;
+      const b = p2 * inv;
+      out[i] = m0[0] * r + m0[1] * g + m0[2] * b;
+      out[i + 1] = m1[0] * r + m1[1] * g + m1[2] * b;
+      out[i + 2] = m2[0] * r + m2[1] * g + m2[2] * b;
+    }
+  }
+  return { w, h, data: out };
+}
+
 export async function loadSource(id: string, size: SourceSize, maxEdge: number, signal?: AbortSignal, onProgress?: (p: number) => void): Promise<Source> {
-  const res = await fetch(`/api/assets/${id}/source?size=${size}`, { signal });
+  const res = await fetch(`/api/assets/${id}/source?size=${size}${canInflate ? "&enc=imz" : ""}`, { signal });
   if (!res.ok) {
     let msg = `Fehler ${res.status}`;
     try {
@@ -104,6 +151,12 @@ export async function loadSource(id: string, size: SourceSize, maxEdge: number, 
   }
   const kind = res.headers.get("x-immerse-kind") === "raw" ? "raw" : "image";
   const buf = await readWithProgress(res, onProgress);
+
+  if (kind === "raw" && res.headers.get("content-type") === "application/octet-stream") {
+    const { w, h, data } = await unpackImz(buf);
+    const d = downscale(data, w, h, maxEdge);
+    return { id, kind, ...d, reduced: size === "half" || d.w < w };
+  }
 
   if (kind === "raw") {
     const { w, h, max, offset } = parsePpm(buf);
