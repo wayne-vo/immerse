@@ -14,7 +14,8 @@
     "@hono/node-server": "^1.19.19",
     "@simplewebauthn/server": "^13.3.3",
     "hono": "^4.13.27",
-    "qrcode": "^1.5.4"
+    "qrcode": "^1.5.4",
+    "sharp": "^0.35.6"
   },
   "devDependencies": {
     "@types/node": "^22.20.8",

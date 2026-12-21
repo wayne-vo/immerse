@@ -38,6 +38,7 @@ import {
   FlagOff,
   CircleDot,
   Users,
+  Share2,
 } from "lucide-react";
 import { MaskOverlay, type BrushOpts } from "../components/develop/MaskOverlay";
 import { MaskPanel, KIND_LABEL, KIND_SHORT, type MaskKind, type MaskOp, type MaskView, type PeoplePick } from "../components/develop/MaskPanel";
@@ -60,6 +61,7 @@ import { Thumb } from "../components/Thumb";
 import { setFlag, setRating, undoAction } from "../lib/cull";
 import { Button, cn, IconButton, Section, Slider, toast } from "../components/ui";
 import { InfoButton } from "../components/PhotoInfo";
+import { openShare } from "../components/ShareDialog";
 import { Histogram, type Hist } from "../components/develop/Histogram";
 import { BasicPanel, ColorBody, CurvePanel, DetailPanel, EffectsBody, EffectsPanel, HslPanel, LensPanel, LightBody } from "../components/develop/Panels";
 import { useLayout } from "../lib/layout";
@@ -677,6 +679,11 @@ export function Develop() {
       if (mod && e.shiftKey && e.key.toLowerCase() === "c") {
         e.preventDefault();
         copySettings(compact(r), DEFAULT_COPY_GROUPS);
+        return;
+      }
+      if (mod && e.shiftKey && e.key.toLowerCase() === "e") {
+        e.preventDefault();
+        if (id) openShare(targets(), { [id]: compact(r) });
         return;
       }
       if (mod && e.shiftKey && e.key.toLowerCase() === "v") {
@@ -1875,6 +1882,9 @@ export function Develop() {
           </IconButton>
         )}
         <InfoButton />
+        <IconButton title="Teilen" disabled={!id} onClick={() => id && openShare([id], { [id]: compact(r) })}>
+          <Share2 className="size-5" />
+        </IconButton>
         {!phone && (
           <>
             <IconButton title="Zoom: Einpassen / 1:1 (auch zwei Finger oder doppelt tippen)" active={zoomed} onClick={() => toggleZoom()}>
@@ -2107,6 +2117,9 @@ export function Develop() {
             </IconButton>
             <div className="mx-1 h-5 w-px bg-line" />
             <InfoButton />
+            <IconButton title="Teilen (⌘⇧E)" disabled={!id} onClick={() => id && openShare([id], { [id]: compact(r) })}>
+              <Share2 className="size-4" />
+            </IconButton>
             <div className="flex-1" />
             {before && <span className="rounded-full bg-surface-3 px-2.5 py-0.5 text-[11px] text-muted">Vorher</span>}
             <span className="ml-2 text-[11px] text-subtle tabular-nums">
