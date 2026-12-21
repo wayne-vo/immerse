@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ImagePlus, Loader2, Settings as SettingsIcon } from "lucide-react";
 import { api, type AuthState, type Status } from "./lib/api";
 import { getState, setState, useApp } from "./lib/store";
+import { usePrepareRaws } from "./lib/prepare";
 import { useScopeAssets } from "./lib/assets";
 import { FinalizeHost, JobsPanel, SettingsDialog } from "./components/dialogs";
 import { InfoHost, toggleInfo } from "./components/PhotoInfo";
@@ -54,6 +55,7 @@ function Shell() {
   const status = useQuery({ queryKey: ["status"], queryFn: () => api<Status>("/api/status") });
   useScopeAssets();
   useCullKeys();
+  usePrepareRaws();
   useEffect(() => {
     if (status.data && !status.data.configured) setState({ settingsOpen: true });
   }, [status.data]);

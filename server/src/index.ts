@@ -7,9 +7,9 @@ import { Hono, type Context } from "hono";
 import { compress } from "hono/compress";
 import { authRoutes, requireAuth } from "./auth.js";
 import { DATA_DIR, PORT, VERSION } from "./config.js";
-import { uid } from "./context.js";
+import { currentUser, uid } from "./context.js";
 import { db, getSettings, saveSettings, type Settings } from "./db.js";
-import { cacheUsage, developed, type DevelopSize } from "./develop.js";
+import { cacheUsage, developed, packed, prepare, type DevelopSize } from "./develop.js";
 import { enqueue, listJobs } from "./finalize.js";
 import { aiRoutes } from "./ai.js";
 import { externalMaskRoutes, externalRoutes } from "./external.js";
@@ -270,9 +270,17 @@ app.get("/api/assets/:id/thumb", async (c) => {
   return pipeImmich(c, res);
 });
 
+/** Develop these RAWs ahead of time (the photos around the selected one), in the background. */
+app.post("/api/assets/prepare", async (c) => {
+  const { ids } = (await c.req.json()) as { ids?: string[] };
+  prepare(currentUser(), Array.isArray(ids) ? ids.filter((x) => typeof x === "string") : []);
+  return c.json({ ok: true });
+});
+
 /**
  * Source pixels for the editor.
- *  RAW: developed by dcraw_emu → 16-bit PPM (linear ProPhoto RGB). size=half for editing, full for export.
+ *  RAW: developed by dcraw_emu → linear ProPhoto RGB, 16 bit. size=half for editing, full for export.
+ *  enc=imz: packed, lossless transfer format (see develop.ts), otherwise a 16-bit PPM.
  *  Other images: the original when the browser can decode it, else Immich's full-size JPEG.
  */
 app.get("/api/assets/:id/source", async (c) => {
@@ -280,11 +288,12 @@ app.get("/api/assets/:id/source", async (c) => {
   const size: DevelopSize = c.req.query("size") === "full" ? "full" : "half";
   const a = await immichJson<ImmichAsset>(`/assets/${id}`);
   if (isRawName(a.originalFileName)) {
-    const file = await developed(a.id, a.originalFileName, size);
+    const imz = c.req.query("enc") === "imz";
+    const file = imz ? await packed(a.id, a.originalFileName, size) : await developed(a.id, a.originalFileName, size);
     const st = fs.statSync(file);
     return new Response(Readable.toWeb(fs.createReadStream(file)) as ReadableStream, {
       headers: {
-        "content-type": "image/x-portable-pixmap",
+        "content-type": imz ? "application/octet-stream" : "image/x-portable-pixmap",
         "content-length": String(st.size),
         "x-immerse-kind": "raw",
         "x-immerse-gamut": "prophoto",

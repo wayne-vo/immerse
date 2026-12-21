@@ -28,6 +28,11 @@
   Nachbarfotos lädt `lib/engine/prefetch.ts` vor (Bearbeitungskopie + Rezept, Fahrtrichtung zuerst, Desktop/iPad ±2,
   Telefon ±1, Speicherdeckel je Layout); Develop zeigt sie ohne Laden an und prüft das Rezept danach still. Gespeicherte
   Rezepte meldet `rememberRecipe`, `immerse:recipes-changed` verwirft den Zwischenstand.
+  RAW vorab: `usePrepareRaws` (`lib/prepare.ts`) schickt bei jedem Wechsel von `current` (Bibliothek, Lupe, Entwickeln)
+  die RAWs ringsum (+10/−4) an `POST /api/assets/prepare`; der Server lädt und entwickelt sie nacheinander im
+  Hintergrund (`prepare` in `develop.ts`, dcraw-Warteschlange mit Vorrang für wartende Anfragen). Übertragung
+  `enc=imz`: verlustfrei gepackt (Differenz zum linken Nachbarn, Low-/High-Byte getrennt per zlib, ~35 % kleiner),
+  Browser entpackt per `DecompressionStream`; ohne `enc` weiter 16-Bit-PPM.
 - Bereichsreparatur-Modi (`heal.ts`): remove (Standard, „Entfernen“: Füllung aus dem Ring + nur Feinstruktur der
   Quelle, ganzzahliger Versatz), heal, clone, ai. Bestehende Modi nicht verändern (gespeicherte Rezepte).
   „Entfernen“ hat den Schalter Normal/KI: KI sammelt angetippte Kreise (`aiQueue`, gestrichelt) und füllt sie mit „Alle entfernen“ nacheinander per LaMa (`aiCircles`, je ein Spot `mode:"ai"`, ein Rückgängig-Schritt).
