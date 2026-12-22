@@ -1,7 +1,7 @@
 {
   "name": "immerse",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "license": "MIT",
   "description": "Self-hosted RAW editor on top of Immich – a photo editor for the home network.",
   "type": "module",
