@@ -4,7 +4,23 @@ import { DatabaseSync } from "node:sqlite";
 import { DATA_DIR } from "./config.js";
 
 export const db = new DatabaseSync(path.join(DATA_DIR, "immerse.db"));
-db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
+db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;");
+
+/**
+ * Keeps prepared statements instead of compiling the same SQL on every call. Lists with a varying number of
+ * placeholders create many variants, so the oldest ones make room.
+ */
+const compile = db.prepare.bind(db);
+const statements = new Map<string, ReturnType<typeof compile>>();
+db.prepare = ((sql: string) => {
+  let st = statements.get(sql);
+  if (!st) {
+    st = compile(sql);
+    if (statements.size >= 300) statements.delete(statements.keys().next().value!);
+    statements.set(sql, st);
+  }
+  return st;
+}) as typeof db.prepare;
 
 const tableExists = (name: string) => !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name);
 

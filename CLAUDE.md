@@ -74,6 +74,10 @@
   Schlüssel je Benutzer in `user_settings.elevenlabsKey`, nie an den Browser. Kosten = Differenz von
   `/v1/user/subscription` vorher/nachher. Browser schickt nur einen Ausschnitt in einem erlaubten Seitenverhältnis
   (`EXT_RATIOS`, notfalls aufgefüllt). Test ohne Konto: `ELEVENLABS_URL` bzw. `FAL_RUN_URL`/`FAL_API_URL` auf eine Nachbildung zeigen lassen.
+- Auslieferung (`server/src/delivery.ts`): `clientIp`, JSON-Komprimierung, CSP der Startseite (Skripte nur aus eigenen Dateien bzw. über die
+  Prüfsumme des Schnipsels in `index.html`). Gebaute Dateien liegen zusätzlich als .br/.gz vor (`web/scripts/precompress.mjs`).
+  Ändernde Anfragen nur von den eigenen Seiten (`sameOrigin` in `auth.ts`). Entwickeln ist ein eigenes Bündel (`lazy` in `App.tsx`),
+  wird kurz nach dem Start vorgeladen.
 - Deploy: Push auf `main` → CT 184 baut innerhalb von 2 Minuten neu (immerse-deploy.timer). Kein CI nötig.
   PRs direkt mergen (Projektvorgabe).
 - Secrets nie ins Repo: Immich-Adressen und API-Key stehen je Benutzer in der App-Datenbank (`user_settings`).

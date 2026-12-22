@@ -6,10 +6,12 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { promisify } from "node:util";
 import type { Context, Hono, MiddlewareHandler } from "hono";
 import { getCookie, setCookie, deleteCookie } from "hono/cookie";
-import { getConnInfo } from "@hono/node-server/conninfo";
+import { HTTPException } from "hono/http-exception";
 import { DATA_DIR } from "./config.js";
+import { clientIp } from "./delivery.js";
 import { currentUser, runAs, type User } from "./context.js";
 import { db } from "./db.js";
 import {
@@ -38,36 +40,25 @@ const USERNAME = /^[a-zA-Z0-9._@-]{2,64}$/;
 
 const sha = (s: string) => crypto.createHash("sha256").update(s).digest("hex");
 
-export function hashPassword(pw: string) {
+const scrypt = promisify(crypto.scrypt) as (pw: string, salt: Buffer, len: number, o: crypto.ScryptOptions) => Promise<Buffer>;
+const SCRYPT = { N: 16384, r: 8, p: 1 };
+
+/** Runs beside the main thread: checking a password must not hold up everyone else's requests. */
+export async function hashPassword(pw: string) {
   const salt = crypto.randomBytes(16);
-  const key = crypto.scryptSync(pw, salt, 64, { N: 16384, r: 8, p: 1 });
+  const key = await scrypt(pw, salt, 64, SCRYPT);
   return `scrypt$${salt.toString("hex")}$${key.toString("hex")}`;
 }
 
-function checkPassword(pw: string, stored: string) {
+async function checkPassword(pw: string, stored: string) {
   const [, saltHex, keyHex] = stored.split("$");
   if (!saltHex || !keyHex) return false;
-  const key = crypto.scryptSync(pw, Buffer.from(saltHex, "hex"), 64, {
-    N: 16384,
-    r: 8,
-    p: 1,
-  });
+  const key = await scrypt(pw.slice(0, 1000), Buffer.from(saltHex, "hex"), 64, SCRYPT);
   return crypto.timingSafeEqual(key, Buffer.from(keyHex, "hex"));
 }
 
 /** Compared against when the user does not exist, so the answer takes as long either way. */
-const DUMMY = hashPassword(crypto.randomBytes(16).toString("hex"));
-
-/** Client address, honouring a reverse proxy (X-Real-IP / X-Forwarded-For). */
-export function clientIp(c: Context) {
-  const fwd = c.req.header("x-real-ip") ?? c.req.header("x-forwarded-for")?.split(",")[0]?.trim();
-  if (fwd) return fwd;
-  try {
-    return getConnInfo(c).remote.address ?? "";
-  } catch {
-    return "";
-  }
-}
+const DUMMY = await hashPassword(crypto.randomBytes(16).toString("hex"));
 
 interface UserRow {
   id: number;
@@ -133,18 +124,50 @@ export const requireAuth: MiddlewareHandler = async (c, next) => {
   await runAs(user, () => next());
 };
 
-/** Slows down password guessing per client address (resets after a successful login). */
+/**
+ * Against password guessing, per client address: every failure makes the next try wait longer, and after twenty
+ * within a quarter of an hour the address has to pause – waiting alone does not stop many tries at the same time.
+ */
+const WINDOW = 15 * 60_000;
+const MAX_FAILURES = 20;
 const failures = new Map<string, { n: number; t: number }>();
-async function throttle(ip: string) {
-  const f = failures.get(ip);
-  if (f && Date.now() - f.t > 15 * 60_000) failures.delete(ip);
-  const n = failures.get(ip)?.n ?? 0;
+async function throttle(key: string) {
+  const now = Date.now();
+  if (failures.size > 1000) for (const [k, v] of failures) if (now - v.t > WINDOW) failures.delete(k);
+  const f = failures.get(key);
+  const n = f && now - f.t <= WINDOW ? f.n : 0;
+  if (n >= MAX_FAILURES) throw new HTTPException(429, { message: "Zu viele Fehlversuche. Bitte in einer Viertelstunde noch einmal versuchen." });
+  // Counts right away (a success clears it), so tries sent all at once do not slip past.
+  failures.set(key, { n: n + 1, t: now });
   if (n) await new Promise((r) => setTimeout(r, Math.min(10_000, 500 * n)));
 }
 
-function recordFailure(key: string) {
-  const f = failures.get(key) ?? { n: 0, t: 0 };
-  failures.set(key, { n: f.n + 1, t: Date.now() });
+/**
+ * Requests that change something must come from Immerse's own pages. Browsers say where a request comes from
+ * (Sec-Fetch-Site, Origin); other sites – also other apps on the same domain – are turned away.
+ */
+export const sameOrigin: MiddlewareHandler = async (c, next) => {
+  if (!["GET", "HEAD", "OPTIONS"].includes(c.req.method)) {
+    const site = c.req.header("sec-fetch-site");
+    if (site ? site !== "same-origin" && site !== "none" : foreignOrigin(c)) return c.json({ error: "Anfrage von einer fremden Seite abgelehnt" }, 403);
+  }
+  await next();
+};
+/** Older browsers only send Origin; it must name the host the request went to. */
+function foreignOrigin(c: Context) {
+  const origin = c.req.header("origin");
+  if (!origin) return false;
+  const hosts = [c.req.header("x-forwarded-host")?.split(",")[0]?.trim(), c.req.header("host")];
+  try {
+    return !hosts.includes(new URL(origin).host);
+  } catch {
+    return true;
+  }
+}
+
+/** Devices that have not been here for a year (as long as the cookie lives) are signed out. */
+export function pruneSessions() {
+  db.prepare("DELETE FROM sessions WHERE last_seen < ?").run(Date.now() - YEAR * 1000);
 }
 
 function validPassword(pw: unknown): pw is string {
@@ -179,7 +202,7 @@ export function authRoutes(app: Hono) {
         400,
       );
     if (!validPassword(password)) return c.json({ error: "Passwort: mindestens 8 Zeichen" }, 400);
-    const hash = hashPassword(password);
+    const hash = await hashPassword(password);
     db.exec("BEGIN IMMEDIATE");
     let id: number;
     try {
@@ -205,9 +228,8 @@ export function authRoutes(app: Hono) {
       password?: string;
     };
     const row = db.prepare("SELECT * FROM users WHERE username = ?").get(username?.trim() ?? "") as UserRow | undefined;
-    const ok = checkPassword(password ?? "", row?.password ?? DUMMY);
+    const ok = await checkPassword(String(password ?? ""), row?.password ?? DUMMY);
     if (!row || !ok) {
-      recordFailure(ip);
       return c.json({ error: "Benutzername oder Passwort falsch" }, 401);
     }
     failures.delete(ip);
@@ -240,7 +262,6 @@ export function authRoutes(app: Hono) {
       );
     const method = checkSecondFactor(userId, String(code ?? ""));
     if (!method) {
-      recordFailure(`2fa:${ip}`);
       return c.json({ error: "Code falsch" }, 401);
     }
     failures.delete(`2fa:${ip}`);
@@ -267,7 +288,6 @@ export function authRoutes(app: Hono) {
     if (!key || !response) return c.json({ error: "Ungültige Anfrage" }, 400);
     const r = await finishPasskeyLogin(c, key, response);
     if ("error" in r) {
-      recordFailure(`pk:${ip}`);
       return c.json({ error: r.error }, 401);
     }
     failures.delete(`pk:${ip}`);
@@ -290,9 +310,9 @@ export function authRoutes(app: Hono) {
       password?: string;
     };
     const row = db.prepare("SELECT password FROM users WHERE id = ?").get(user.id) as { password: string };
-    if (!current || !checkPassword(current, row.password)) return c.json({ error: "Aktuelles Passwort falsch" }, 401);
+    if (!current || !(await checkPassword(String(current), row.password))) return c.json({ error: "Aktuelles Passwort falsch" }, 401);
     if (!validPassword(password)) return c.json({ error: "Mindestens 8 Zeichen" }, 400);
-    db.prepare("UPDATE users SET password = ? WHERE id = ?").run(hashPassword(password), user.id);
+    db.prepare("UPDATE users SET password = ? WHERE id = ?").run(await hashPassword(password), user.id);
     // Sign out on every other device.
     db.prepare("DELETE FROM sessions WHERE user_id = ? AND token_hash != ?").run(user.id, sha(getCookie(c, COOKIE) ?? ""));
     return c.json({ ok: true });
@@ -300,9 +320,9 @@ export function authRoutes(app: Hono) {
 
   // ---- Own security: authenticator app, recovery codes, passkeys (signed-in user) -------------
 
-  const confirmPassword = (userId: number, pw: unknown) => {
+  const confirmPassword = async (userId: number, pw: unknown) => {
     const row = db.prepare("SELECT password FROM users WHERE id = ?").get(userId) as { password: string };
-    return typeof pw === "string" && checkPassword(pw, row.password);
+    return typeof pw === "string" && (await checkPassword(pw, row.password));
   };
 
   app.get("/api/me/security", (c) => {
@@ -344,7 +364,7 @@ export function authRoutes(app: Hono) {
   app.post("/api/me/totp/disable", async (c) => {
     const me = currentUser();
     const { password } = (await c.req.json()) as { password?: string };
-    if (!confirmPassword(me.id, password)) return c.json({ error: "Passwort falsch" }, 401);
+    if (!(await confirmPassword(me.id, password))) return c.json({ error: "Passwort falsch" }, 401);
     disableTotp(me.id);
     return c.json({ ok: true });
   });
@@ -352,7 +372,7 @@ export function authRoutes(app: Hono) {
   app.post("/api/me/recovery-codes", async (c) => {
     const me = currentUser();
     const { password } = (await c.req.json()) as { password?: string };
-    if (!confirmPassword(me.id, password)) return c.json({ error: "Passwort falsch" }, 401);
+    if (!(await confirmPassword(me.id, password))) return c.json({ error: "Passwort falsch" }, 401);
     if (!hasTotp(me.id)) return c.json({ error: "Zwei-Faktor ist nicht eingerichtet" }, 400);
     return c.json({ recoveryCodes: issueRecoveryCodes(me.id) });
   });
@@ -411,7 +431,7 @@ export function authRoutes(app: Hono) {
     if (db.prepare("SELECT 1 FROM users WHERE username = ?").get(name)) return c.json({ error: "Diesen Benutzernamen gibt es schon" }, 409);
     const r = db
       .prepare("INSERT INTO users (username, password, is_admin, created_at) VALUES (?, ?, ?, ?)")
-      .run(name, hashPassword(password), isAdmin ? 1 : 0, Date.now());
+      .run(name, await hashPassword(password), isAdmin ? 1 : 0, Date.now());
     return c.json({ id: Number(r.lastInsertRowid) });
   });
 
@@ -431,7 +451,7 @@ export function authRoutes(app: Hono) {
     }
     if (password !== undefined) {
       if (!validPassword(password)) return c.json({ error: "Passwort: mindestens 8 Zeichen" }, 400);
-      db.prepare("UPDATE users SET password = ? WHERE id = ?").run(hashPassword(password), id);
+      db.prepare("UPDATE users SET password = ? WHERE id = ?").run(await hashPassword(password), id);
       if (id !== currentUser().id) db.prepare("DELETE FROM sessions WHERE user_id = ?").run(id);
     }
     if (typeof isAdmin === "boolean" && isAdmin !== !!target.is_admin) {

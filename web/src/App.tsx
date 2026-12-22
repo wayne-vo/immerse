@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { lazy, Suspense, useEffect } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ImagePlus, Loader2, Settings as SettingsIcon } from "lucide-react";
 import { api, type AuthState, type Status } from "./lib/api";
@@ -12,10 +12,13 @@ import { Button, cn, IconButton, Toaster } from "./components/ui";
 import { ImportDialog, openImport } from "./components/ImportDialog";
 import { useLayout } from "./lib/layout";
 import { Library } from "./pages/Library";
-import { Develop } from "./pages/Develop";
 import { Login, Logo } from "./pages/Login";
 import { CullView, useCullKeys } from "./components/Cull";
 import { AddToAlbumHost } from "./components/Albums";
+
+/** The editor is its own file: the library starts without it, and it is fetched as soon as the browser has time. */
+const loadDevelop = () => import("./pages/Develop");
+const Develop = lazy(() => loadDevelop().then((m) => ({ default: m.Develop })));
 
 export function App() {
   const qc = useQueryClient();
@@ -59,6 +62,13 @@ function Shell() {
   useEffect(() => {
     if (status.data && !status.data.configured) setState({ settingsOpen: true });
   }, [status.data]);
+
+  useEffect(() => {
+    const load = () => void loadDevelop().catch(() => undefined);
+    // Safari has no requestIdleCallback.
+    const h = setTimeout(() => ("requestIdleCallback" in window ? window.requestIdleCallback(load, { timeout: 3000 }) : load()), 1000);
+    return () => clearTimeout(h);
+  }, []);
 
   // Global shortcuts: G = grid (library), D = develop, I = photo info.
   useEffect(() => {
@@ -149,7 +159,21 @@ function Shell() {
           </IconButton>
         </header>
       )}
-      <main className="min-h-0 flex-1">{module === "library" ? <Library /> : <Develop key={layout} />}</main>
+      <main className="min-h-0 flex-1">
+        {module === "library" ? (
+          <Library />
+        ) : (
+          <Suspense
+            fallback={
+              <div className="flex h-full items-center justify-center text-muted">
+                <Loader2 className="size-5 animate-spin" />
+              </div>
+            }
+          >
+            <Develop key={layout} />
+          </Suspense>
+        )}
+      </main>
       <CullView />
       <AddToAlbumHost />
       <SettingsDialog open={settingsOpen} onClose={() => setState({ settingsOpen: false })} />
