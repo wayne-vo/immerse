@@ -52,6 +52,8 @@ async function base() {
 
 /** Raw request against the Immich API (path without /api prefix). */
 export async function immichFetch(path: string, init: RequestInit = {}): Promise<Response> {
+  // Ids come from the browser: "..%2f" must not lead to another part of Immich's API.
+  if (/(^|[/\\])\.{1,2}([/\\]|$)|%2e|%2f|%5c/i.test(path.split("?")[0])) throw new ImmichError("Ungültige Anfrage", 400);
   const { url, key } = await base();
   const headers = new Headers(init.headers);
   headers.set("x-api-key", key);

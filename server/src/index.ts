@@ -4,9 +4,12 @@ import { Readable } from "node:stream";
 import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono, type Context } from "hono";
-import { compress } from "hono/compress";
-import { authRoutes, requireAuth } from "./auth.js";
+import { HTTPException } from "hono/http-exception";
+import { secureHeaders } from "hono/secure-headers";
+import { authRoutes, pruneSessions, requireAuth, sameOrigin } from "./auth.js";
 import { DATA_DIR, PORT, VERSION } from "./config.js";
+import { compressJson, pagePolicy } from "./delivery.js";
+import { mapLimit } from "./limit.js";
 import { currentUser, uid } from "./context.js";
 import { db, getSettings, saveSettings, type Settings } from "./db.js";
 import { cacheUsage, developed, packed, prepare, type DevelopSize } from "./develop.js";
@@ -24,11 +27,14 @@ import { cameraName, cleanUrl, immichFetch, immichJson, ImmichError, resolveBase
 const app = new Hono();
 
 app.onError((err, c) => {
-  const status = err instanceof ImmichError ? err.status : 500;
+  const status = err instanceof ImmichError || err instanceof HTTPException ? err.status : err instanceof SyntaxError ? 400 : 500;
   if (status >= 500) console.error(err);
   return c.json({ error: err.message }, status as 500);
 });
 
+app.use("*", secureHeaders({ xFrameOptions: "SAMEORIGIN", referrerPolicy: "same-origin", crossOriginResourcePolicy: false, crossOriginOpenerPolicy: false }));
+app.use("/api/*", compressJson);
+app.use("/api/*", sameOrigin);
 app.use("/api/*", async (c, next) => {
   c.header("cache-control", "no-store");
   await next();
@@ -43,8 +49,6 @@ shareRoutes(app);
 externalRoutes(app);
 externalMaskRoutes(app);
 cullRoutes(app);
-app.use("/api/recipes*", compress());
-app.use("/api/assets/search", compress());
 
 app.get("/api/health", (c) => c.json({ ok: true, version: VERSION }));
 
@@ -161,8 +165,8 @@ function editedMap(ids: string[]) {
   const m = new Map<string, number>();
   if (!ids.length) return m;
   const rows = db
-    .prepare(`SELECT asset_id, updated_at FROM recipes WHERE user_id = ? AND asset_id IN (${ids.map(() => "?").join(",")})`)
-    .all(uid(), ...ids) as {
+    .prepare(`SELECT asset_id, updated_at FROM recipes WHERE user_id = ? AND asset_id IN (SELECT value FROM json_each(?))`)
+    .all(uid(), JSON.stringify(ids)) as {
     asset_id: string;
     updated_at: number;
   }[];
@@ -203,7 +207,7 @@ app.post("/api/assets/search", async (c) => {
     // Everything with a recipe, newest edit first.
     const rows = db.prepare("SELECT asset_id FROM recipes WHERE user_id = ? ORDER BY updated_at DESC LIMIT 1000").all(uid()) as { asset_id: string }[];
     const ids = rows.map((r) => r.asset_id);
-    const assets = (await Promise.all(ids.map((id) => immichJson<ImmichAsset>(`/assets/${id}`).catch(() => null)))).filter(
+    const assets = (await mapLimit(ids, 12, (id) => immichJson<ImmichAsset>(`/assets/${id}`).catch(() => null))).filter(
       (a): a is ImmichAsset => !!a && !a.isTrashed,
     );
     const meta = metaFor(ids);
@@ -331,12 +335,11 @@ function writeRecipe(id: string, recipe: Record<string, unknown> | null, fileNam
 
 app.post("/api/recipes/query", async (c) => {
   const { ids } = (await c.req.json()) as { ids: string[] };
-  const out: Record<string, unknown> = {};
-  for (const id of (ids ?? []).slice(0, 2000)) {
-    const r = readRecipe(id);
-    if (r) out[id] = r;
-  }
-  return c.json(out);
+  const wanted = (Array.isArray(ids) ? ids : []).filter((x) => typeof x === "string").slice(0, 2000);
+  const rows = db
+    .prepare("SELECT asset_id, recipe FROM recipes WHERE user_id = ? AND asset_id IN (SELECT value FROM json_each(?))")
+    .all(uid(), JSON.stringify(wanted)) as { asset_id: string; recipe: string }[];
+  return c.json(Object.fromEntries(rows.map((r) => [r.asset_id, JSON.parse(r.recipe)])));
 });
 
 app.get("/api/recipes/:id", (c) => c.json({ recipe: readRecipe(c.req.param("id")) }));
@@ -452,15 +455,37 @@ app.get("/api/finalized", (c) => {
 // ---- Web app --------------------------------------------------------------------------
 
 const WEB_DIR = path.resolve(import.meta.dirname, "../../web/dist");
-app.use("/assets/*", async (c, next) => {
-  await next();
-  c.header("cache-control", "public, max-age=31536000, immutable");
-});
-app.use("/*", serveStatic({ root: path.relative(process.cwd(), WEB_DIR) }));
-app.get("*", (c) => {
-  const index = path.join(WEB_DIR, "index.html");
-  if (!fs.existsSync(index)) return c.text("Web-App nicht gebaut", 404);
-  return c.html(fs.readFileSync(index, "utf8"));
-});
+const INDEX = path.join(WEB_DIR, "index.html");
+if (fs.existsSync(INDEX)) {
+  const root = path.relative(process.cwd(), WEB_DIR) || ".";
+  const index = fs.readFileSync(INDEX, "utf8");
+  const policy = pagePolicy(index)();
+  // Built files exist as .br/.gz too (web/scripts/precompress.mjs); the browser gets the small version.
+  app.use("/assets/*", serveStatic({ root, precompressed: true, onFound: (_p, c) => c.header("cache-control", "public, max-age=31536000, immutable") }));
+  // A file of an earlier version is a real 404. Answering with the page (as before, and marked "keep for a year")
+  // left an open tab with HTML where it expected a script.
+  app.get("/assets/*", (c) => c.text("Nicht gefunden", 404));
+  app.use(
+    "/*",
+    serveStatic({
+      root,
+      precompressed: true,
+      onFound: (p, c) => {
+        c.header("cache-control", "no-cache");
+        if (/index\.html(\.\w+)?$/.test(p)) c.header("content-security-policy", policy);
+      },
+    }),
+  );
+  app.get("*", (c) => {
+    c.header("cache-control", "no-cache");
+    c.header("content-security-policy", policy);
+    return c.html(index);
+  });
+} else {
+  app.get("*", (c) => c.text("Web-App nicht gebaut", 404));
+}
+
+pruneSessions();
+setInterval(pruneSessions, 24 * 3600_000).unref();
 
 serve({ fetch: app.fetch, port: PORT }, (info) => console.log(`Immerse ${VERSION} läuft auf Port ${info.port}`));
